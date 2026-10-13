@@ -8,8 +8,9 @@
 #define WHEEL_ID_START_DELAY_MS     3000U
 #define WHEEL_ID_DURATION_MS        10000U
 #define WHEEL_ID_SAMPLE_PERIOD_MS   1U
-#define WHEEL_ID_PRBS_DWELL_MS      50U
-#define WHEEL_ID_MAX_TORQUE_NM      3.5f
+#define WHEEL_ID_SWEEP_AMPLITUDE_NM 1.0f
+#define WHEEL_ID_SWEEP_LOW_HZ       1.0f
+#define WHEEL_ID_SWEEP_HIGH_HZ      20.0f
 
 typedef enum
 {
