@@ -149,6 +149,7 @@ modules/message_center/message_center.c \
 modules/daemon/daemon.c \
 modules/alarm/buzzer.c \
 application/chassis/chassis.c \
+application/chassis/wheel_identification.c \
 application/cmd/robot_cmd.c \
 application/robot.c \
 Core/Src/i2c.c \

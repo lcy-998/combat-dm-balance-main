@@ -20,6 +20,7 @@
 #include "LQR.h"
 #include "general_def.h"
 #include "bsp_dwt.h"
+#include "wheel_identification.h"
 #include "referee_UI.h"
 #include "referee_task.h"
 #include "rm_referee.h"
@@ -284,6 +285,10 @@ void ChassisInit()
     chassis_motor_config.can_init_config.tx_id = 1;
     chassis_motor_config.controller_setting_init_config.motor_reverse_flag = MOTOR_DIRECTION_NORMAL;
     motor_l = DJIMotorInit(&chassis_motor_config);
+    motor_l->motor_controller.current_feedforward_ptr = &lwi;
+    motor_r->motor_controller.current_feedforward_ptr = &rwi;
+    DJIMotorStop(motor_l);
+    DJIMotorStop(motor_r);
     jiontmotor.can_init_config.can_handle = &hfdcan1;
     jiontmotor.can_init_config.tx_id = 0x01;
     jiontmotor.can_init_config.rx_id = 0x11; // l电机的接收id
@@ -1118,6 +1123,12 @@ void outputTorque()
 /* 机器人底盘控制核心任务 */
 void ChassisTask()
 {
+    DMMotorInstance *hip_motors[4] = {
+        jiont_motorlf, jiont_motorlb, jiont_motorrf, jiont_motorrb};
+    if (WheelIdentificationTask(motor_l, motor_r, hip_motors,
+                                &lwt, &rwt, &lwi, &rwi))
+        return;
+
 #ifdef ONE_BOARD
     SubGetMessage(chassis_sub, &chassis_cmd_recv);
 #endif

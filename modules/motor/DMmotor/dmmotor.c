@@ -181,7 +181,15 @@ void DMMotorControl()
         // memset(motor->motor_can_instance->tx_buff, 0, sizeof(motor->motor_can_instance->tx_buff));
         // memcpy(motor->motor_can_instance->tx_buff, &motor_controller->output_current, sizeof(float));
         // motor->motor_can_instance->tx_buff[6] = 0x01;
-        if (motor->online && motor->measure.state)
+        if (motor->stop_flag == MOTOR_STOP)
+        {
+            /* A stopped motor must never be re-enabled because feedback is absent. */
+            if (motor->ctrl.mode == 0)
+                mit_ctrl(motor);
+            else
+                pos_ctrl(motor);
+        }
+        else if (motor->online && motor->measure.state)
         {
             switch (motor->ctrl.mode) // 控制模式
             {
