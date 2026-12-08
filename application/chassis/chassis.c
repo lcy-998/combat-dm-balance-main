@@ -48,10 +48,10 @@ static ChassisCanCtrlRxCtx chassis_ctrl_rx_ctx;
 // #define LB_ENCODE_OFFSET 0.17422222338468985769f - 4.38848686f + PI / 2
 // #define RF_ENCODE_OFFSET 10.23450102679489661923f + 1.07225978f - 9.21969128f - 1.0722599 + 1.0774368
 // #define RB_ENCODE_OFFSET 4.95883163379489661923f - 0.496213317 - 3.14923954f
-#define LF_ENCODE_OFFSET 1.640323924f  // (0.0695075904 + 1.570816333)
-#define LB_ENCODE_OFFSET -2.643448303f // (-4.2142646366 + 1.570816333)
-#define RF_ENCODE_OFFSET 1.092286447f - 0.618772388 + PI / 2 + 0.03721809
-#define RB_ENCODE_OFFSET 1.313378777f - 1.5654273 + PI / 2 - 0.0021917
+#define LF_ENCODE_OFFSET 0.551745892f//1.640323924f  // (0.0695075904 + 1.570816333)
+#define LB_ENCODE_OFFSET 2.05195713f//-2.643448303f // (-4.2142646366 + 1.570816333)
+#define RF_ENCODE_OFFSET -0.13757658f//1.092286447f - 0.618772388 + PI / 2 + 0.03721809
+#define RB_ENCODE_OFFSET 1.75417805f//1.313378777f - 1.5654273 + PI / 2 - 0.0021917
 #define LF 0
 #define RF 1
 #define RB 2
@@ -277,11 +277,11 @@ void ChassisInit()
         .vpid_config = {.Kp = 25.0f, .DeadBand = 0.4f, .Improve = PID_Integral_Limit, .IntegralLimit = 5000, .MaxOut = 6}};
 
     //  @todo: 当前还没有设置电机的正反转,仍然需要手动添加reference的正负号,需要电机module的支持,待修改.
-    chassis_motor_config.can_init_config.can_handle = &hfdcan1;
+    chassis_motor_config.can_init_config.can_handle = &hfdcan2;
     chassis_motor_config.can_init_config.tx_id = 2;
     chassis_motor_config.controller_setting_init_config.motor_reverse_flag = MOTOR_DIRECTION_NORMAL;
     motor_r = DJIMotorInit(&chassis_motor_config);
-    chassis_motor_config.can_init_config.can_handle = &hfdcan2;
+    chassis_motor_config.can_init_config.can_handle = &hfdcan1;
     chassis_motor_config.can_init_config.tx_id = 1;
     chassis_motor_config.controller_setting_init_config.motor_reverse_flag = MOTOR_DIRECTION_NORMAL;
     motor_l = DJIMotorInit(&chassis_motor_config);
@@ -289,19 +289,19 @@ void ChassisInit()
     motor_r->motor_controller.current_feedforward_ptr = &rwi;
     DJIMotorStop(motor_l);
     DJIMotorStop(motor_r);
+    jiontmotor.can_init_config.can_handle = &hfdcan2;
+    jiontmotor.can_init_config.tx_id = 0x03;
+    jiontmotor.can_init_config.rx_id = 0x13; // l电机的接收id
+    jiont_motorrf = DMMotorInit(&jiontmotor);
+    jiontmotor.can_init_config.tx_id = 0x04;
+    jiontmotor.can_init_config.rx_id = 0x14; // l电机的接收id
+    jiont_motorrb = DMMotorInit(&jiontmotor);
     jiontmotor.can_init_config.can_handle = &hfdcan1;
     jiontmotor.can_init_config.tx_id = 0x01;
-    jiontmotor.can_init_config.rx_id = 0x11; // l电机的接收id
-    jiont_motorrf = DMMotorInit(&jiontmotor);
-    jiontmotor.can_init_config.tx_id = 0x02;
-    jiontmotor.can_init_config.rx_id = 0x12; // l电机的接收id
-    jiont_motorrb = DMMotorInit(&jiontmotor);
-    jiontmotor.can_init_config.can_handle = &hfdcan2;
-    jiontmotor.can_init_config.tx_id = 0x04;
-    jiontmotor.can_init_config.rx_id = 0x14; // r电机的接收id
+    jiontmotor.can_init_config.rx_id = 0x11; // r电机的接收id
     jiont_motorlb = DMMotorInit(&jiontmotor);
-    jiontmotor.can_init_config.tx_id = 0x03;
-    jiontmotor.can_init_config.rx_id = 0x13; // r电机的接收id
+    jiontmotor.can_init_config.tx_id = 0x02;
+    jiontmotor.can_init_config.rx_id = 0x12; // r电机的接收id
     jiont_motorlf = DMMotorInit(&jiontmotor);
     // SuperCap_Init_Config_s cap_conf  = {
     //      .can_config = {
@@ -442,10 +442,10 @@ void getStateData()
     // 获取c板陀螺仪数据 （由于安装正方向与官方推荐不一致）
     yaw = IMU_data->Yaw * DEGREE_2_RAD;
     yaw_dot = IMU_data->Gyro[2];
-    pitch = IMU_data->Pitch * DEGREE_2_RAD;
-    pitch_dot = IMU_data->Gyro[0];
-    roll = -IMU_data->Roll * DEGREE_2_RAD;
-    roll_dot = -IMU_data->Gyro[1];
+    pitch = -IMU_data->Pitch * DEGREE_2_RAD;
+    pitch_dot = -IMU_data->Gyro[0];
+    roll = IMU_data->Roll * DEGREE_2_RAD;
+    roll_dot = IMU_data->Gyro[1];
 
     // yaw的处理,进行360度连续化,并且计算总的旋转角度,这个值对于后续的控制很重要,需要保证其正确性
     if ((yawlast - yaw) > PI)
@@ -471,7 +471,7 @@ void getStateData()
     theta_b_dot = pitch_dot;
     // 加入死区避免过大的thetab权重导致后退
     // 速度需要滤波以防打滑
-    float acc_b[3] = {-IMU_data->Accel[1], -IMU_data->Accel[0], IMU_data->Accel[2]};
+    float acc_b[3] = {IMU_data->Accel[1], IMU_data->Accel[0], IMU_data->Accel[2]};
     float eul_deg[3] = {roll * RAD_2_DEG, pitch * RAD_2_DEG, yaw * RAD_2_DEG};
     s_dot = WorldXSpeedKF(del_t, acc_b, eul_deg, s_dot, NULL);
 }
