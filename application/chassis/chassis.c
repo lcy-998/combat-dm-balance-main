@@ -876,8 +876,8 @@ static RLShadowSnapshot CurrentRLSnapshot(void)
     out.driver_reported_leg_torque_motor_nm[3]=jiont_motorrb->measure.tor;
     out.driver_reported_wheel_current_raw[0]=motor_l->measure.real_current;
     out.driver_reported_wheel_current_raw[1]=motor_r->measure.real_current;
-    p=IMU_data->Pitch*DEGREE_2_RAD;r=-IMU_data->Roll*DEGREE_2_RAD;
-    dp=IMU_data->Gyro[0];dr=-IMU_data->Gyro[1];dy=IMU_data->Gyro[2];
+    p=-IMU_data->Pitch*DEGREE_2_RAD;r=IMU_data->Roll*DEGREE_2_RAD;
+    dp=-IMU_data->Gyro[0];dr=IMU_data->Gyro[1];dy=IMU_data->Gyro[2];
     DMMotorInstance *legs[6]={jiont_motorrb,jiont_motorrf,NULL,jiont_motorlb,jiont_motorlf,NULL};
     for (unsigned i=0;i<6;++i) {
         if (legs[i]!=NULL) {
