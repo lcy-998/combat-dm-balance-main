@@ -61,9 +61,8 @@ void RLMotion31MapLqrAttitude(RLMotion31Snapshot *s,
        positive. These are +FLU Y and +FLU Z rotations, respectively. */
     const float gyro_flu[3] = {roll_rate_rad_s, pitch_rate_rad_s, yaw_rate_rad_s};
     /* EKF ZYX angles are named Pitch (IMU X) and Roll (IMU Y).
-       The caller supplies pitch=INS.Pitch, roll=-INS.Roll, in radians.
-       Project world down in IMU axes, then map to FLU [-IMU Y, IMU X, IMU Z].
-       Swapping Euler angle names does not preserve the rotation order. */
+       The caller supplies the calibrated chassis pitch and roll in radians.
+       Preserve the EKF rotation order when projecting world down into FLU. */
     const float gravity_flu[3] = {
         sinf(pitch_rad) * cosf(roll_rad),
         -sinf(roll_rad),
