@@ -866,8 +866,9 @@ static RLShadowSnapshot CurrentRLSnapshot(RLStairSample *stair)
     out.driver_reported_leg_torque_motor_nm[3]=jiont_motorrb->measure.tor;
     out.driver_reported_wheel_current_raw[0]=motor_l->measure.real_current;
     out.driver_reported_wheel_current_raw[1]=motor_r->measure.real_current;
-    p=IMU_data->Pitch*DEGREE_2_RAD;r=-IMU_data->Roll*DEGREE_2_RAD;
-    dp=IMU_data->Gyro[0];dr=-IMU_data->Gyro[1];dy=IMU_data->Gyro[2];
+    /* Match getStateData's calibrated chassis attitude after the board rotation. */
+    p=-IMU_data->Pitch*DEGREE_2_RAD;r=IMU_data->Roll*DEGREE_2_RAD;
+    dp=-IMU_data->Gyro[0];dr=IMU_data->Gyro[1];dy=IMU_data->Gyro[2];
     if (stair != NULL) {
         memcpy(imu_accel,IMU_data->Accel,sizeof imu_accel);
         INS_CopyQuaternion(imu_q);
@@ -906,7 +907,7 @@ static RLShadowSnapshot CurrentRLSnapshot(RLStairSample *stair)
         stair->wheel_forward_mps[0]=-out.motion.joint_velocity_rad_s[5]*R_W;
         stair->wheel_forward_mps[1]=-out.motion.joint_velocity_rad_s[2]*R_W;
         stair->omega_squared=dp*dp+dr*dr+dy*dy;
-        /* Keep pitch/roll kinematics and Actor inputs on their existing conventions. */
+        /* Use the calibrated chassis attitude for stair kinematics. */
         const float sin_r=sinf(r), cos_r=cosf(r);
         RLStairProjectAcceleration(imu_q,imu_accel,&stair->accel_up,&stair->accel_forward);
         for (unsigned i=0; i<2; ++i) {
