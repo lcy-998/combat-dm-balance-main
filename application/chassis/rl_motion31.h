@@ -13,7 +13,7 @@
 #define RL_MOTION31_WHEEL_TORQUE_LIMIT_NM 4.8f
 #define RL_MOTION31_HEIGHT_M 0.34f
 #define RL_MOTION31_HEIGHT_MIN_M 0.20f
-#define RL_MOTION31_HEIGHT_MAX_M 0.40f
+#define RL_MOTION31_HEIGHT_MAX_M 0.38f
 
 typedef struct {
     float gyro_model_rad_s[3];

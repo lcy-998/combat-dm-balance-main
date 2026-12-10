@@ -1407,6 +1407,10 @@ void ChassisTask()
     stair_sample.vx_cmd=v_cmd;
     stair_sample.vx_estimate=s_dot;
     RLStairUpdate(&stair_handoff,&stair_sample);
+    if (RLStairEngaged(&stair_handoff)) {
+        rl_pd_snapshot.motion.command_vx_m_s=0.0f;
+        rl_pd_snapshot.motion.command_yaw_rad_s=0.0f;
+    }
     const int expedite=RLControlSelectActor(&rl_control_state,
                         stair_handoff.phase==RL_STAIR_ACTIVE ? RL_ACTOR_STAIR : RL_ACTOR_MOTION);
     if (RLStairEngaged(&stair_handoff)) {

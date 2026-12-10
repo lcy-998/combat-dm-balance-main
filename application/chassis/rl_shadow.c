@@ -1,13 +1,15 @@
 #include "rl_shadow.h"
 #include "rl_control.h"
 #include "rl_stair.h"
-#include "stair_actor.h"
+#include "rl_policy_core.h"
 
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
 #include "tjb_network.h"
 #include "tjb_network_data.h"
+#include "stair_network.h"
+#include "stair_network_data.h"
 #include "legalgorithm.h"
 #include "leg_const.hpp"
 
@@ -21,6 +23,9 @@ _Static_assert(AI_TJB_NETWORK_IN_1_SIZE == RL_MOTION31_OBSERVATION_SIZE,
                "Motion31 input size mismatch");
 _Static_assert(AI_TJB_NETWORK_OUT_1_SIZE == RL_MOTION31_ACTION_SIZE,
                "Motion31 output size mismatch");
+_Static_assert(AI_STAIR_NETWORK_IN_1_SIZE == RL_MOTION31_OBSERVATION_SIZE &&
+               AI_STAIR_NETWORK_OUT_1_SIZE == RL_MOTION31_ACTION_SIZE,
+               "Stair network size mismatch");
 
 volatile RLShadowDebug g_rl_shadow_debug;
 static RLShadowDebug working_debug;
@@ -48,6 +53,34 @@ AI_ALIGNED(32) static uint8_t network_activations[AI_TJB_NETWORK_DATA_ACTIVATION
 static ai_handle network_handle = AI_HANDLE_NULL;
 static ai_buffer *network_input;
 static ai_buffer *network_output;
+AI_ALIGNED(32) static uint8_t stair_activations[AI_STAIR_NETWORK_DATA_ACTIVATION_1_SIZE];
+static ai_handle stair_handle = AI_HANDLE_NULL;
+static ai_buffer *stair_input, *stair_output;
+
+static const RLPolicyDecodeConfig stair_decode = {
+    .abi=RL_POLICY_CORE_ABI, .center_kind=RL_POLICY_RECOVERY_CUBIC,
+    .leg_scale=.15f, .wheel_scale=100.f, .height_min=.25f, .height_max=.25f,
+    .offset={.17588132619857788f,.14704227447509766f,-.17588132619857788f,.14704227447509766f},
+    .leg_lower={-1.5f,-1.5f,-1.5f,-1.5f}, .leg_upper={1.5f,1.5f,1.5f,1.5f}
+};
+
+static int stair_run(const float *observation, float *mean, float *target)
+{
+    if (stair_handle == AI_HANDLE_NULL) {
+        ai_handle activations[] = {stair_activations};
+        ai_error error = ai_stair_network_create_and_init(&stair_handle, activations, NULL);
+        if (error.type != AI_ERROR_NONE) { stair_handle = AI_HANDLE_NULL; return -1; }
+        stair_input = ai_stair_network_inputs_get(stair_handle, NULL);
+        stair_output = ai_stair_network_outputs_get(stair_handle, NULL);
+        if (!stair_input || !stair_output || !stair_input[0].data || !stair_output[0].data) {
+            ai_stair_network_destroy(stair_handle); stair_handle = AI_HANDLE_NULL; return -1;
+        }
+    }
+    memcpy(stair_input[0].data, observation, AI_STAIR_NETWORK_IN_1_SIZE_BYTES);
+    if (ai_stair_network_run(stair_handle, stair_input, stair_output) != 1) return -1;
+    memcpy(mean, stair_output[0].data, AI_STAIR_NETWORK_OUT_1_SIZE_BYTES);
+    return RLPolicyDecode(&stair_decode, mean, observation[24]*.5f, target);
+}
 
 static uint32_t input_error_mask(const RLMotion31Snapshot *motion)
 {
@@ -324,7 +357,7 @@ void RLShadowTask(void const *argument)
         }
         working_debug.inference_start_tick_ms=xTaskGetTickCount();
         const int inference_status = stair
-            ? StairActorPhysical(preview.observation, action, preview.target)
+            ? stair_run(preview.observation, action, preview.target)
             : network_run(preview.observation, action);
         working_debug.inference_end_tick_ms=xTaskGetTickCount();
         if ((uint32_t)(working_debug.inference_end_tick_ms-working_debug.inference_start_tick_ms)>10u)

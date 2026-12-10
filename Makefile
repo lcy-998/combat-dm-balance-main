@@ -154,7 +154,6 @@ application/chassis/rl_control.c \
 application/chassis/rl_capture.c \
 application/chassis/rl_shadow.c \
 application/chassis/rl_stair.c \
-application/chassis/stair_actor.c \
 application/chassis/rl_policy_core.c \
 application/cmd/robot_cmd.c \
 application/robot.c \
@@ -167,6 +166,9 @@ X-CUBE-AI/App/app_x-cube-ai.c \
 X-CUBE-AI/App/tjb_network.c \
 X-CUBE-AI/App/tjb_network_data.c \
 X-CUBE-AI/App/tjb_network_data_params.c \
+X-CUBE-AI/App/stair_network.c \
+X-CUBE-AI/App/stair_network_data.c \
+X-CUBE-AI/App/stair_network_data_params.c \
 X-CUBE-AI/App/tjb_recover.c \
 X-CUBE-AI/App/tjb_recover_data.c \
 X-CUBE-AI/App/tjb_recover_data_params.c
@@ -354,7 +356,6 @@ $(BUILD_DIR_STAMP):
 	touch "$(BUILD_DIR_STAMP)"
 
 # Keep the generated Stair math unchanged; optimize just its dense inference.
-$(BUILD_DIR)/stair_actor.o: CFLAGS += -O2
 
 $(BUILD_DIR)/%.o: %.c Makefile | $(BUILD_DIR_STAMP)
 	$(CC) -c $(CFLAGS) -Wa,-a,-ad,-alms=$(BUILD_DIR)/$(notdir $(<:.c=.lst)) $< -o $@

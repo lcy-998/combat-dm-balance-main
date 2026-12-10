@@ -6,13 +6,13 @@
 /* External detection and handoff gates for the 20 cm Stair Actor. */
 #define RL_STAIR_APPROACH_M 0.40f
 #define RL_STAIR_APPROACH_TOL_M 0.04f
-#define RL_STAIR_APPROACH_MIN_VX_MPS 1.50f
+#define RL_STAIR_APPROACH_MIN_VX_MPS 1.20f
 #define RL_STAIR_APPROACH_MAX_YAW_RAD_S 1.0f
 #define RL_STAIR_GOAL_M 0.25f
 #define RL_STAIR_LINK_MAX_AGE_MS 50u
 #define RL_STAIR_IMPACT_MS 20u
-#define RL_STAIR_SUPPORT_WINDOW_MS 500u /* history limit, not a minimum wait */
-#define RL_STAIR_SUPPORT_MIN_MS 475u
+#define RL_STAIR_SUPPORT_WINDOW_MS 160u /* history limit, not a minimum wait */
+#define RL_STAIR_SUPPORT_MIN_MS 150u
 #define RL_STAIR_RETURN_MIN_BODY_M 0.20f
 /* 100 spans at the nominal 5 ms PD period, with room for scheduler jitter. */
 #define RL_STAIR_SUPPORT_SPANS 128u
@@ -54,8 +54,11 @@ typedef struct {
     float root_m, root_vz, bias, accel_last, height_last;
     float wheel_speed_last[2], swing_last[2], swing_at_shock[2];
     uint32_t shock_tick[2];
+    uint32_t approach_brake_tick;
+    uint8_t have_approach_brake;
     uint8_t have_sample, have_anchor, condition, stair_adopted, wheel_shock_mask, last_bilateral;
     uint8_t support_suspended;
+    uint8_t rolling_floor_ms;
     float tread_estimate_m[2];
     RLStairSupportWindow support;
 } RLStairHandoff;
