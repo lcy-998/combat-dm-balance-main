@@ -69,6 +69,7 @@ static Chassis_Ctrl_Cmd_s chassis_can_cmd;
 #define SPRING_TOR_SWITCH_L0 0.251771474f
 #define ROTATE_WZ_START 220.0f
 #define ROTATE_WZ_TARGET 1100.0f
+#define NO_FOLLOW_ROTATE_WZ_TARGET (10.0f * 660.0f / 8.0f)
 #define ROTATE_WZ_STEP 0.80f
 #define ROTATE_WZ_DOWN_STEP 1.60f
 #define LEG_LENGTH_SPEED_M_S 0.048f
@@ -137,6 +138,11 @@ static float del_t;
 static uint8_t chassis_lqr_output_valid;
 static RLControlState rl_control_state;
 static RLStairHandoff stair_handoff;
+static RLJumpHandoff jump_handoff;
+static uint8_t jump_pending, jump_adopted;
+static uint32_t jump_request_tick;
+static uint8_t jump_ready_samples;
+static uint32_t jump_ready_tick;
 static uint32_t chassis_cmd_rx_tick;
 static uint8_t chassis_cmd_seen, stair_capture_prepared;
 /* Debugger readback: timestamps refer to local PD adoption. */
@@ -319,9 +325,8 @@ void ChassisInit()
     motor_l = DJIMotorInit(&chassis_motor_config);
     motor_l->motor_controller.current_feedforward_ptr = &lwi;
     motor_r->motor_controller.current_feedforward_ptr = &rwi;
-    /* 128 records, 112 after trigger: ~0.56s post at 200Hz. Final ELF RAM
-       usage must be reviewed before flashing; capacity is a compile-time setting. */
-    RLCaptureArm(RL_CAPTURE_CAPACITY-17u);
+    /* Ring buffer freezes on zero force; capacity is a compile-time setting. */
+    RLCaptureArm();
     jiontmotor.can_init_config.can_handle = &hfdcan2;
     jiontmotor.can_init_config.tx_id = 0x03;
     jiontmotor.can_init_config.rx_id = 0x13; // l电机的接收id
@@ -517,15 +522,21 @@ static int ChassisNormalLQRState(void)
            fabsf(theta_r) <= RL_CONTROL_MOTION_SWING_LIMIT_RAD;
 }
 
-static int ChassisCanDetectStair(int link_fresh)
+static uint32_t ChassisStairEntryUnmet(int link_fresh)
 {
     const int driving_mode=chassis_cmd_recv.chassis_mode==CHASSIS_NO_FOLLOW ||
                            chassis_cmd_recv.chassis_mode==CHASSIS_FOLLOW_GIMBAL_YAW;
-    return link_fresh && driving_mode && stair_handoff.phase==RL_STAIR_IDLE &&
-           !chassis_status && !jumpingflag && RLControlOwner(&rl_control_state)==RL_OWNER_RL &&
-           fabsf(rl_control_state.adopted_height_m-RL_STAIR_APPROACH_M)<=RL_STAIR_APPROACH_TOL_M &&
-           isfinite(v_cmd) && v_cmd>RL_STAIR_APPROACH_MIN_VX_MPS &&
-           fabsf(w_cmd)<=RL_STAIR_APPROACH_MAX_YAW_RAD_S;
+    uint32_t unmet=0u;
+    if (!link_fresh) unmet|=RL_STAIR_ENTRY_LINK;
+    if (!driving_mode) unmet|=RL_STAIR_ENTRY_MODE;
+    if (stair_handoff.phase!=RL_STAIR_IDLE) unmet|=RL_STAIR_ENTRY_PHASE;
+    if (RLJumpEngaged(&jump_handoff) || jump_pending) unmet|=RL_STAIR_ENTRY_JUMP;
+    if (chassis_status || jumpingflag) unmet|=RL_STAIR_ENTRY_CHASSIS;
+    if (RLControlOwner(&rl_control_state)!=RL_OWNER_RL) unmet|=RL_STAIR_ENTRY_OWNER;
+    if (!(fabsf(rl_control_state.adopted_height_m-RL_STAIR_APPROACH_M)<=RL_STAIR_APPROACH_TOL_M)) unmet|=RL_STAIR_ENTRY_HEIGHT;
+    if (!(isfinite(v_cmd) && v_cmd>RL_STAIR_APPROACH_MIN_VX_MPS)) unmet|=RL_STAIR_ENTRY_SPEED;
+    if (!(fabsf(w_cmd)<=RL_STAIR_APPROACH_MAX_YAW_RAD_S)) unmet|=RL_STAIR_ENTRY_YAW;
+    return unmet;
 }
 
 void legLengthCalc()
@@ -534,7 +545,7 @@ void legLengthCalc()
     if (chassis_status)
         l_xx = 0.15;
 
-    if (!RLStairEngaged(&stair_handoff)) {
+    if (!RLStairEngaged(&stair_handoff) && !RLJumpEngaged(&jump_handoff)) {
         switch (chassis_cmd_recv.changeL) {
         case 1: l_xx -= LEG_LENGTH_STEP_M; break;
         case -1: l_xx += LEG_LENGTH_STEP_M; break;
@@ -933,7 +944,7 @@ static RLShadowSnapshot CurrentRLSnapshot(RLStairSample *stair)
        request. Do not feed LQR leg length l_xx or measured height to Actor. */
     taskENTER_CRITICAL();
     const int stair_engaged=RLStairEngaged(&stair_handoff);
-    if(rl_control_state.active && ChassisNormalLQRState() && !stair_engaged) {
+    if(rl_control_state.active && ChassisNormalLQRState() && !stair_engaged && !RLJumpEngaged(&jump_handoff)) {
         if(chassis_cmd_recv.changeL==-1) rl_height_request_m+=LEG_LENGTH_STEP_M;
         if(chassis_cmd_recv.changeL==1) rl_height_request_m-=LEG_LENGTH_STEP_M;
         rl_height_request_m=fmaxf(RL_MOTION31_HEIGHT_MIN_M,
@@ -941,7 +952,8 @@ static RLShadowSnapshot CurrentRLSnapshot(RLStairSample *stair)
     }
     /* Stair and the first return packet use .25 m. The Motion request
        remains available for approaching the next riser after adoption. */
-    const float requested_height=stair_engaged ? RL_STAIR_GOAL_M : rl_height_request_m;
+    const float requested_height=stair_engaged ? RL_STAIR_GOAL_M :
+                                 (RLJumpEngaged(&jump_handoff) || jump_pending) ? .34f : rl_height_request_m;
     taskEXIT_CRITICAL();
     (void)RLControlSetCommandHeight(&rl_control_state,requested_height);
     out.motion.command_height_m=RLControlCommandHeight(&rl_control_state);
@@ -978,6 +990,23 @@ static void ChassisAbortStair(RLStairFault reason)
     taskEXIT_CRITICAL();
 }
 
+static void ChassisAbortJump(void)
+{
+    jump_handoff.phase=RL_JUMP_STOPPED;
+    jump_pending=0u;
+    taskENTER_CRITICAL();
+    ChassisStopMotors();
+    lwi=rwi=0.0f;
+    DMMotorSetTorque(jiont_motorlf,0.0f);
+    DMMotorSetTorque(jiont_motorlb,0.0f);
+    DMMotorSetTorque(jiont_motorrf,0.0f);
+    DMMotorSetTorque(jiont_motorrb,0.0f);
+    RLControlReset(&rl_control_state);
+    rl_control_state.fault=RL_FAULT_JUMP_STOP;
+    rl_control_frame.owner=RL_OWNER_INHIBITED;
+    taskEXIT_CRITICAL();
+}
+
 static void ChassisStairFrameAdopted(uint8_t actor, uint32_t tick_ms)
 {
     RLStairOnAdopt(&stair_handoff,actor,tick_ms);
@@ -991,6 +1020,10 @@ void outputTorque()
     rl_control_frame.tick_ms=rl_pd_snapshot.tick_ms;
     rl_command_consumed=0u;
     chassis_lqr_output_valid = 0u;
+    if (jump_handoff.phase == RL_JUMP_STOPPED) {
+        rl_control_frame.owner=RL_OWNER_INHIBITED;
+        return;
+    }
     if (stair_handoff.phase == RL_STAIR_STOPPED) {
         if (rl_control_state.fault != RL_FAULT_STAIR_STOP)
             ChassisAbortStair(stair_handoff.fault);
@@ -999,9 +1032,10 @@ void outputTorque()
         return;
     }
     const int stair_engaged=RLStairEngaged(&stair_handoff);
+    const int jump_engaged=RLJumpEngaged(&jump_handoff);
     /* Startup holds are for LQR to Motion, never for an Actor-to-Actor handoff. */
     (void)RLControlStep(&rl_control_state, xTaskGetTickCount(),
-                        stair_engaged || ChassisNormalLQRState(), NULL);
+                        stair_engaged || jump_engaged || ChassisNormalLQRState(), NULL);
     // 内部是一个状态机，处理复位中，起跳，和正常运行三个状态
     // 该函数的实现比较丑陋，但是我不打算修改了，正常工作的行为树不会很漂亮
 
@@ -1156,7 +1190,7 @@ void outputTorque()
             }
         }
         // 如果跳跃
-        else if (!stair_engaged && jumpingflag && clockcent < 80)
+        else if (!stair_engaged && !jump_engaged && jumpingflag && clockcent < 80)
         {
             UpdateLegRetractTorqueScale(false);
             clockcent++;
@@ -1165,7 +1199,7 @@ void outputTorque()
             DMMotorSetTorque(jiont_motorrf, -10.0f);
             DMMotorSetTorque(jiont_motorrb, +10.0f);
         }
-        else if (!stair_engaged && jumpingflag && clockcent < 200)
+        else if (!stair_engaged && !jump_engaged && jumpingflag && clockcent < 200)
         {
             UpdateLegRetractTorqueScale(false);
             clockcent++;
@@ -1181,7 +1215,7 @@ void outputTorque()
             ++reset_time;
 
             // LQR 摆角保护；Stair 由自己的姿态保护处理。
-            if (!stair_engaged &&
+            if (!stair_engaged && !jump_engaged &&
                 (fabsf(theta_l) > LEG_SWING_CUTOFF_RAD || fabsf(theta_r) > LEG_SWING_CUTOFF_RAD))
             {
                 UpdateLegRetractTorqueScale(false);
@@ -1212,9 +1246,13 @@ void outputTorque()
                 RLControlFrame frame={0};
                 const int use_rl=RL_CONTROL_OUTPUT_ENABLED &&
                     RLControlExecute(&pending,xTaskGetTickCount(),
-                                     stair_engaged || ChassisNormalLQRState(),&current,candidate,&frame)==0;
+                                     stair_engaged || jump_engaged || ChassisNormalLQRState(),&current,candidate,&frame)==0;
                 if (stair_engaged && !use_rl) {
                     ChassisAbortStair(RL_STAIR_POLICY);
+                    return;
+                }
+                if (jump_engaged && !use_rl) {
+                    ChassisAbortJump();
                     return;
                 }
                 if (use_rl) {
@@ -1240,6 +1278,12 @@ void outputTorque()
                 taskEXIT_CRITICAL();
                 if (stair_engaged)
                     ChassisStairFrameAdopted(pending.actor,frame.tick_ms);
+                if (jump_engaged && frame.adopted_tick_ms==frame.tick_ms) {
+                    if (jump_handoff.phase==RL_JUMP_ACTIVE && pending.actor==RL_ACTOR_JUMP && !jump_adopted) {
+                        jump_adopted=1u;
+                    }
+                    RLJumpOnAdopt(&jump_handoff,pending.actor);
+                }
             }
         }
         // 直接写入离散值
@@ -1265,14 +1309,21 @@ void ChassisTask()
     const int link_fresh=chassis_cmd_seen && link_age<=RL_STAIR_LINK_MAX_AGE_MS &&
                          (unsigned)chassis_cmd_recv.chassis_mode<=CHASSIS_FOLLOW_GIMBAL_YAW;
     taskEXIT_CRITICAL();
+    /* Preserve the fault for the stop frame before operator acknowledgement resets it. */
+    const uint32_t stair_fault_before_reset=stair_handoff.fault;
     /* An actual, freshly received stop acknowledges a Stair fault. The local
        safety override must never impersonate this operator acknowledgement. */
     if (chassis_cmd_recv.chassis_mode==CHASSIS_ZERO_FORCE && link_fresh) {
         RLStairReset(&stair_handoff);
         stair_capture_prepared=0u;
+        RLJumpReset(&jump_handoff);
+        jump_pending=0u;
+        jump_ready_samples=0u;
     }
-    if (stair_handoff.phase==RL_STAIR_STOPPED)
+    if (stair_handoff.phase==RL_STAIR_STOPPED || jump_handoff.phase==RL_JUMP_STOPPED)
         chassis_cmd_recv.chassis_mode=CHASSIS_ZERO_FORCE;
+    if (chassis_cmd_recv.chassis_mode!=CHASSIS_ZERO_FORCE && g_rl_capture.frozen)
+        RLCaptureArm();
 
     chassis_wz_cmd = chassis_cmd_recv.wz;
 
@@ -1316,7 +1367,9 @@ void ChassisTask()
     }
 
     // 根据控制模式设定旋转速度
-    if (last_mode == CHASSIS_ROTATE && chassis_cmd_recv.chassis_mode != CHASSIS_ROTATE && chassis_cmd_recv.chassis_mode != CHASSIS_ZERO_FORCE)
+    if ((last_mode == CHASSIS_ROTATE || last_mode == CHASSIS_NO_FOLLOW) &&
+        chassis_cmd_recv.chassis_mode != CHASSIS_ROTATE && chassis_cmd_recv.chassis_mode != CHASSIS_NO_FOLLOW &&
+        chassis_cmd_recv.chassis_mode != CHASSIS_ZERO_FORCE)
     {
         rotate_wz_softstop_active = 1;
         rotate_wz_exit = rotate_wz_soft;
@@ -1340,9 +1393,6 @@ void ChassisTask()
         chassis_status = 1;
         cent = 0;
         done = 0;
-    case CHASSIS_NO_FOLLOW:
-        // 底盘不旋转,但维持全向机动,一般用于调整云台姿态
-
         break;
     case CHASSIS_FOLLOW_GIMBAL_YAW: // 跟随云台
     {
@@ -1358,23 +1408,31 @@ void ChassisTask()
         chassis_wz_cmd = follow_wz;
         break;
     }
-    case CHASSIS_ROTATE: // 自旋,同时保持全向机动;当前wz维持定值,后续增加不规则的变速策略
+    case CHASSIS_NO_FOLLOW:
+    case CHASSIS_ROTATE: // 自旋
+    {
+        const float target = chassis_cmd_recv.chassis_mode == CHASSIS_NO_FOLLOW ?
+                             NO_FOLLOW_ROTATE_WZ_TARGET : ROTATE_WZ_TARGET;
         rotate_wz_softstop_active = 0;
-        if (rotate_wz_soft < ROTATE_WZ_TARGET)
+        if (rotate_wz_soft < target)
         {
             rotate_wz_soft += ROTATE_WZ_STEP;
-            if (rotate_wz_soft > ROTATE_WZ_TARGET)
-                rotate_wz_soft = ROTATE_WZ_TARGET;
+            if (rotate_wz_soft > target)
+                rotate_wz_soft = target;
         }
+        else if (rotate_wz_soft > target)
+            rotate_wz_soft = target;
         chassis_wz_cmd = rotate_wz_soft;
         chassis_cmd_recv.vx = 0;
         break;
+    }
     default:
         break;
     }
 
     // 退出自旋时,将wz渐变至0
-    if (chassis_cmd_recv.chassis_mode != CHASSIS_ROTATE && rotate_wz_softstop_active)
+    if (chassis_cmd_recv.chassis_mode != CHASSIS_ROTATE &&
+        chassis_cmd_recv.chassis_mode != CHASSIS_NO_FOLLOW && rotate_wz_softstop_active)
     {
         rotate_wz_exit -= ROTATE_WZ_DOWN_STEP;
         if (rotate_wz_exit <= 0.0f)
@@ -1391,14 +1449,36 @@ void ChassisTask()
     getLegData();
     getStateData();
     setTargetData();
-    const int approach=ChassisCanDetectStair(link_fresh);
+    uint32_t stair_entry_unmet=ChassisStairEntryUnmet(link_fresh);
+    const int approach=stair_entry_unmet==0u;
     if (approach && !stair_capture_prepared) {
-        RLCaptureArmForOwner(RL_CAPTURE_CAPACITY-17u, RL_OWNER_STAIR);
         stair_capture_prepared=1u;
     }
     RLStairSample stair_sample={.link_fresh=link_fresh,.can_enter=approach};
     const int measure_stair=approach || RLStairEngaged(&stair_handoff);
     rl_pd_snapshot=CurrentRLSnapshot(measure_stair ? &stair_sample : NULL);
+    const int jump_ready=jump_pending && link_fresh && RLControlOwner(&rl_control_state)==RL_OWNER_RL &&
+        RLControlFeedbackFresh(&rl_pd_snapshot,rl_pd_snapshot.tick_ms) &&
+        RLMotion31ValidateSnapshot(&rl_pd_snapshot.motion)==0 &&
+        fabsf(rl_control_state.adopted_height_m-.34f)<.0001f &&
+        isfinite(v_cmd) && v_cmd>=0.f && v_cmd<=2.f && w_cmd==0.f &&
+        fabsf(rl_control_state.adopted_target[2])<=80.f && fabsf(rl_control_state.adopted_target[5])<=80.f;
+    if (!jump_ready) jump_ready_samples=0u;
+    else if (!jump_ready_samples) { jump_ready_samples=1u; jump_ready_tick=rl_pd_snapshot.tick_ms; }
+    if (jump_ready_samples && (uint32_t)(rl_pd_snapshot.tick_ms-jump_ready_tick)>=40u) {
+        RLJumpStart(&jump_handoff,rl_pd_snapshot.tick_ms);
+        jump_request_tick=rl_pd_snapshot.tick_ms;
+        jump_pending=jump_adopted=jump_ready_samples=0u;
+    }
+    if (RLJumpEngaged(&jump_handoff)) {
+        if (!link_fresh || !RLControlFeedbackFresh(&rl_pd_snapshot,rl_pd_snapshot.tick_ms) ||
+            !isfinite(v_cmd) || v_cmd<0.f || v_cmd>2.f || w_cmd!=0.f ||
+            (!jump_adopted && (uint32_t)(rl_pd_snapshot.tick_ms-jump_request_tick)>RL_CONTROL_COMMAND_MAX_AGE_MS)) {
+            ChassisAbortJump();
+        } else if (jump_adopted) RLJumpAdvance(&jump_handoff,rl_pd_snapshot.tick_ms);
+        rl_pd_snapshot.motion.command_height_m=.34f;
+        rl_pd_snapshot.jump_handoff=jump_handoff;
+    }
     stair_sample.tick_ms=rl_pd_snapshot.tick_ms;
     stair_sample.imu_sequence=rl_pd_snapshot.imu_update_sequence;
     stair_sample.feedback_fresh=stair_sample.feedback_fresh &&
@@ -1406,13 +1486,15 @@ void ChassisTask()
                                RLMotion31ValidateSnapshot(&rl_pd_snapshot.motion)==0;
     stair_sample.vx_cmd=v_cmd;
     stair_sample.vx_estimate=s_dot;
+    if (approach) stair_entry_unmet |= RLStairEntrySampleUnmet(&stair_handoff,&stair_sample);
     RLStairUpdate(&stair_handoff,&stair_sample);
     if (RLStairEngaged(&stair_handoff)) {
         rl_pd_snapshot.motion.command_vx_m_s=0.0f;
         rl_pd_snapshot.motion.command_yaw_rad_s=0.0f;
     }
     const int expedite=RLControlSelectActor(&rl_control_state,
-                        stair_handoff.phase==RL_STAIR_ACTIVE ? RL_ACTOR_STAIR : RL_ACTOR_MOTION);
+                        stair_handoff.phase==RL_STAIR_ACTIVE ? RL_ACTOR_STAIR :
+                        jump_handoff.phase==RL_JUMP_ACTIVE ? RL_ACTOR_JUMP : RL_ACTOR_MOTION);
     if (RLStairEngaged(&stair_handoff)) {
         rl_pd_snapshot.motion.command_height_m=RL_STAIR_GOAL_M;
         (void)RLControlSetCommandHeight(&rl_control_state,RL_STAIR_GOAL_M);
@@ -1420,7 +1502,7 @@ void ChassisTask()
     RLControlFillPrevious(&rl_control_state,&rl_pd_snapshot);
     legLengthCalc();
     vmcCalc();
-    if (!RLStairEngaged(&stair_handoff) && stair_handoff.phase!=RL_STAIR_STOPPED)
+    if (!RLStairEngaged(&stair_handoff) && !RLJumpEngaged(&jump_handoff) && stair_handoff.phase!=RL_STAIR_STOPPED)
         flyDetect();
     outputTorque();
 
@@ -1428,7 +1510,7 @@ void ChassisTask()
     RLShadowSnapshot shadow=rl_pd_snapshot;
     rl_control_frame.control_epoch=rl_control_state.epoch;
     rl_control_frame.fault=rl_control_state.fault;
-    if (rl_control_frame.owner!=RL_OWNER_RL && rl_control_frame.owner!=RL_OWNER_STAIR) {
+    if (rl_control_frame.owner!=RL_OWNER_RL && rl_control_frame.owner!=RL_OWNER_STAIR && rl_control_frame.owner!=RL_OWNER_JUMP) {
         taskENTER_CRITICAL();
         rl_control_frame.final_motor_nm[0]=jiont_motorlf->ctrl.tor_set;
         rl_control_frame.final_motor_nm[1]=jiont_motorlb->ctrl.tor_set;
@@ -1437,7 +1519,13 @@ void ChassisTask()
         rl_control_frame.wheel_current_raw[0]=lwi;rl_control_frame.wheel_current_raw[1]=rwi;
         taskEXIT_CRITICAL();
     }
-    RLCapturePush(&shadow,rl_command_consumed?&rl_consumed_command:NULL,&rl_control_frame);
+    const int capture_stop=chassis_cmd_recv.chassis_mode==CHASSIS_ZERO_FORCE ||
+                           stair_handoff.phase==RL_STAIR_STOPPED || jump_handoff.phase==RL_JUMP_STOPPED;
+    const uint32_t capture_stair_fault=stair_handoff.fault!=RL_STAIR_OK ?
+                                       (uint32_t)stair_handoff.fault :
+                                       (capture_stop ? stair_fault_before_reset : (uint32_t)RL_STAIR_OK);
+    RLCapturePush(&shadow,rl_command_consumed?&rl_consumed_command:NULL,&rl_control_frame,
+                  capture_stair_fault,capture_stop,stair_entry_unmet,approach,&stair_handoff);
     RLControlFillPrevious(&rl_control_state,&shadow);
     shadow.rl_active=(shadow.chassis_ready && (RLStairEngaged(&stair_handoff) || !jumpingflag) &&
                       rl_control_state.ready && !rl_control_state.fault);
@@ -1470,6 +1558,21 @@ void ChassisTask()
         .support_suspended=stair_handoff.support_suspended,
         .accel_up_mps2=stair_sample.accel_up,
         .accel_forward_mps2=stair_sample.accel_forward,
+        /* Keep the last live diagnosis after a Stair fault stops sampling. */
+        .return_code=stair_handoff.phase == RL_STAIR_STOPPED
+            ? g_rl_stair_debug.return_code : RLStairGetReturnCode(&stair_handoff,&stair_sample),
+        .entry_unmet=stair_entry_unmet, .entry_sample_valid=(uint32_t)approach,
+        .detect_valid=stair_handoff.detect_valid, .detect_tick_ms=stair_handoff.detect_tick_ms,
+        .detect_unmet=stair_handoff.detect_unmet, .brake_unmet=stair_handoff.brake_unmet,
+        .impact_evidence_unmet=stair_handoff.impact_evidence_unmet,
+        .quick_unmet={stair_handoff.quick_unmet[0],stair_handoff.quick_unmet[1]},
+        .floor_quiet_unmet=stair_handoff.floor_quiet_unmet,
+        .floor_rolling_unmet=stair_handoff.floor_rolling_unmet,
+        .holdover_unmet={stair_handoff.holdover_unmet[0],stair_handoff.holdover_unmet[1]},
+        .shock_normal_unmet={stair_handoff.shock_normal_unmet[0],stair_handoff.shock_normal_unmet[1]},
+        .shock_braked_unmet={stair_handoff.shock_braked_unmet[0],stair_handoff.shock_braked_unmet[1]},
+        .shock_staged_unmet={stair_handoff.shock_staged_unmet[0],stair_handoff.shock_staged_unmet[1]},
+        .shock_strong_unmet={stair_handoff.shock_strong_unmet[0],stair_handoff.shock_strong_unmet[1]},
     };
     g_rl_stair_debug=debug;
 

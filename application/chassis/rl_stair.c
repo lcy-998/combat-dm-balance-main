@@ -83,6 +83,15 @@ static int known_pose(const RLStairSample *s)
            isfinite(s->wheel_to_root_m[0]) && isfinite(s->wheel_to_root_m[1]);
 }
 
+uint32_t RLStairEntrySampleUnmet(const RLStairHandoff *h, const RLStairSample *s)
+{
+    uint32_t unmet = 0u;
+    if (!s->feedback_fresh) unmet |= RL_STAIR_ENTRY_FEEDBACK;
+    if (!known_pose(s)) unmet |= RL_STAIR_ENTRY_POSE;
+    if (h->have_sample && s->imu_sequence == h->imu_sequence) unmet |= RL_STAIR_ENTRY_IMU_NEW;
+    return unmet;
+}
+
 static int load_known(const RLStairSample *s)
 {
     return isfinite(s->wheel_up_estimate_n[0]) && isfinite(s->wheel_up_estimate_n[1]);
@@ -93,6 +102,14 @@ static int loaded(const RLStairSample *s)
     return load_known(s) &&
            s->wheel_up_estimate_n[0] >= 2.0f && s->wheel_up_estimate_n[1] >= 2.0f &&
            s->wheel_up_estimate_n[0] + s->wheel_up_estimate_n[1] >= 0.60f * ROBOT_WEIGHT_N;
+}
+
+/* The return handoff may tolerate a lower total load than the floor datum. */
+static int return_loaded(const RLStairSample *s)
+{
+    return load_known(s) &&
+           s->wheel_up_estimate_n[0] >= 2.0f && s->wheel_up_estimate_n[1] >= 2.0f &&
+           s->wheel_up_estimate_n[0] + s->wheel_up_estimate_n[1] >= 0.50f * ROBOT_WEIGHT_N;
 }
 
 static int upright(const RLStairSample *s)
@@ -166,6 +183,11 @@ static int quick_impact(RLStairHandoff *h, const RLStairSample *s, int braked,
     const uint32_t dt_ms = now-h->last_sample_tick;
     if (!h->have_sample || dt_ms == 0u || dt_ms > SAMPLE_MAX_GAP_MS) {
         h->wheel_shock_mask = 0u;
+        h->quick_unmet[0] = h->quick_unmet[1] = 0u;
+        memset(h->shock_normal_unmet,0,sizeof(h->shock_normal_unmet));
+        memset(h->shock_braked_unmet,0,sizeof(h->shock_braked_unmet));
+        memset(h->shock_staged_unmet,0,sizeof(h->shock_staged_unmet));
+        memset(h->shock_strong_unmet,0,sizeof(h->shock_strong_unmet));
         return 0;
     }
     /* A wheel's circumferential speed collapses before large body tilt. Use
@@ -192,6 +214,19 @@ static int quick_impact(RLStairHandoff *h, const RLStairSample *s, int braked,
         const int staged = s->vx_cmd <= LOW_SPEED_CMD_MAX_MPS &&
             h->wheel_speed_last[i] >= 1.0f && drop >= 0.40f &&
             one_wheel && s->accel_forward <= -STAGED_IMPACT_MIN_DECEL_MPS2;
+        const uint32_t asym = (!(drop-other_drop >= STAGED_IMPACT_MIN_ASYMMETRY_MPS) ? RL_STAIR_SHOCK_ASYMMETRY : 0u) |
+            (!(s->wheel_forward_mps[other] >= APPROACH_BRAKE_MIN_WHEEL_MPS) ? RL_STAIR_SHOCK_OTHER_SPEED : 0u);
+        h->shock_normal_unmet[i] = (!(h->wheel_speed_last[i] >= 1.0f) ? RL_STAIR_SHOCK_PREVIOUS_SPEED : 0u) |
+            (!(drop >= 0.60f) ? RL_STAIR_SHOCK_DROP : 0u);
+        h->shock_braked_unmet[i] = (!(h->wheel_speed_last[i] >= 0.85f) ? RL_STAIR_SHOCK_PREVIOUS_SPEED : 0u) |
+            (!(drop >= 0.40f) ? RL_STAIR_SHOCK_DROP : 0u) | (!coincident_brake ? RL_STAIR_SHOCK_BRAKE : 0u);
+        h->shock_staged_unmet[i] = (!(h->wheel_speed_last[i] >= 1.0f) ? RL_STAIR_SHOCK_PREVIOUS_SPEED : 0u) |
+            (!(drop >= 0.40f) ? RL_STAIR_SHOCK_DROP : 0u) | asym |
+            (!(s->accel_forward <= -STAGED_IMPACT_MIN_DECEL_MPS2) ? RL_STAIR_SHOCK_BRAKE : 0u) |
+            (!(s->vx_cmd <= LOW_SPEED_CMD_MAX_MPS) ? RL_STAIR_SHOCK_COMMAND : 0u);
+        h->shock_strong_unmet[i] = (!(h->wheel_speed_last[i] >= 1.0f) ? RL_STAIR_SHOCK_PREVIOUS_SPEED : 0u) |
+            (!(drop >= ANCHOR_HOLDOVER_DROP_MPS) ? RL_STAIR_SHOCK_DROP : 0u) | asym |
+            (!coincident_brake ? RL_STAIR_SHOCK_BRAKE : 0u);
         if ((uint32_t)(now-h->shock_tick[i]) > WHEEL_SHOCK_WINDOW_MS)
             h->wheel_shock_mask &= (uint8_t)~(bit|staged_bit|strong_bit);
         const int can_latch = !(h->wheel_shock_mask & bit) ||
@@ -205,6 +240,19 @@ static int quick_impact(RLStairHandoff *h, const RLStairSample *s, int braked,
         const float rear_delta = braked && s->pitch_rate >= 0.50f ? 0.012f : 0.018f;
         const int corroborated = !(h->wheel_shock_mask & staged_bit) ||
             (braked && (uint32_t)(h->approach_brake_tick-h->shock_tick[i]) <= WHEEL_SHOCK_WINDOW_MS);
+        uint32_t unmet = 0u;
+        if (!aligned) unmet |= RL_STAIR_QUICK_ALIGNMENT;
+        if (!isfinite(s->wheel_forward_mps[i])) unmet |= RL_STAIR_QUICK_WHEEL_FINITE;
+        if (!(shock || staged)) unmet |= RL_STAIR_QUICK_SHOCK;
+        if (!(h->wheel_shock_mask & bit)) unmet |= RL_STAIR_QUICK_LATCH;
+        if (!corroborated) unmet |= RL_STAIR_QUICK_CORROBORATION;
+        if (!(s->pitch_rate >= 0.30f)) unmet |= RL_STAIR_QUICK_PITCH_RATE;
+        if (!(fabsf(s->roll) <= 0.12f)) unmet |= RL_STAIR_QUICK_ROLL;
+        if (!(s->pitch >= -0.14f)) unmet |= RL_STAIR_QUICK_PITCH;
+        if (!(s->vx_estimate >= 0.60f)) unmet |= RL_STAIR_QUICK_SPEED;
+        if (!(s->swing[i] >= 0.04f)) unmet |= RL_STAIR_QUICK_SWING;
+        if (!(s->swing[i] - h->swing_at_shock[i] >= rear_delta)) unmet |= RL_STAIR_QUICK_SWING_DELTA;
+        h->quick_unmet[i] = unmet;
         if ((h->wheel_shock_mask & bit) && corroborated && s->pitch_rate >= 0.30f &&
             fabsf(s->roll) <= 0.12f && s->pitch >= -0.14f &&
             s->vx_estimate >= 0.60f && s->swing[i] >= 0.04f &&
@@ -241,11 +289,7 @@ static int credible_approach_holdover(const RLStairHandoff *h, const RLStairSamp
 
 static int on_tread(const RLStairHandoff *h)
 {
-    if (!h->have_anchor) return 0;
-    for (unsigned i=0; i<2; ++i)
-        if (!(h->tread_estimate_m[i] >= 0.12f && h->tread_estimate_m[i] <= 0.28f))
-            return 0;
-    return 1;
+    return h->have_anchor;
 }
 
 static int raised_for_motion(const RLStairSample *s)
@@ -257,6 +301,23 @@ static int raised_for_motion(const RLStairSample *s)
     return body_m >= RL_STAIR_RETURN_MIN_BODY_M &&
            fabsf(s->swing[0]) <= RL_CONTROL_MOTION_SWING_LIMIT_RAD &&
            fabsf(s->swing[1]) <= RL_CONTROL_MOTION_SWING_LIMIT_RAD;
+}
+
+RLStairReturnCode RLStairGetReturnCode(const RLStairHandoff *h, const RLStairSample *s)
+{
+    if (!h || !s || !RLStairEngaged(h)) return RL_STAIR_RETURN_INACTIVE;
+    if (!h->stair_adopted) return RL_STAIR_RETURN_NO_ADOPTION;
+    if (!h->have_anchor) return RL_STAIR_RETURN_NO_ANCHOR;
+    if (!load_known(s)) return RL_STAIR_RETURN_LOAD_INVALID;
+    if (s->wheel_up_estimate_n[0] < 2.0f) return RL_STAIR_RETURN_LEFT_LOAD;
+    if (s->wheel_up_estimate_n[1] < 2.0f) return RL_STAIR_RETURN_RIGHT_LOAD;
+    if (s->wheel_up_estimate_n[0] + s->wheel_up_estimate_n[1] < 0.50f * ROBOT_WEIGHT_N) return RL_STAIR_RETURN_TOTAL_LOAD;
+    if (!(0.5f * (s->wheel_to_root_m[0] + s->wheel_to_root_m[1]) >= RL_STAIR_RETURN_MIN_BODY_M)) return RL_STAIR_RETURN_BODY_HEIGHT;
+    if (!(fabsf(s->swing[0]) <= RL_CONTROL_MOTION_SWING_LIMIT_RAD)) return RL_STAIR_RETURN_LEFT_SWING;
+    if (!(fabsf(s->swing[1]) <= RL_CONTROL_MOTION_SWING_LIMIT_RAD)) return RL_STAIR_RETURN_RIGHT_SWING;
+    if (h->support_suspended) return RL_STAIR_RETURN_SUPPORT_SUSPENDED;
+    if (h->support.loaded_ms < RL_STAIR_SUPPORT_MIN_MS) return RL_STAIR_RETURN_SUPPORT_TIME;
+    return RL_STAIR_RETURN_READY;
 }
 
 static void clear_support(RLStairSupportWindow *w)
@@ -308,7 +369,7 @@ static int support_confirmed(RLStairHandoff *h, const RLStairSample *s, unsigned
     }
     /* Only a tread/load estimate in a Motion-receivable pose opens a
        credited span. This is causal feedback, not true wheel contact. */
-    const int load_now = on_tread(h) && loaded(s) && raised_for_motion(s);
+    const int load_now = on_tread(h) && return_loaded(s) && raised_for_motion(s);
     if (!dt_ms || dt_ms > SAMPLE_MAX_GAP_MS) clear_support(w);
     if (!w->started) {
         w->started = w->last_loaded = (uint8_t)load_now;
@@ -393,6 +454,38 @@ static void sample_height(RLStairHandoff *h, const RLStairSample *s, int support
     for (unsigned i=0; i<2; ++i) h->tread_estimate_m[i] = h->root_m - s->wheel_to_root_m[i];
 }
 
+static void diagnose_floor(RLStairHandoff *h, const RLStairSample *s)
+{
+    uint32_t common=0u, quiet=0u, rolling=0u;
+    const float height=.5f*(s->wheel_to_root_m[0]+s->wheel_to_root_m[1]);
+    const float rate=s->pitch_rate*s->pitch_rate+s->roll_rate*s->roll_rate;
+    if (h->have_approach_brake) common|=RL_STAIR_FLOOR_BRAKE;
+    if (h->wheel_shock_mask) common|=RL_STAIR_FLOOR_SHOCK;
+    if (!(s->wheel_up_estimate_n[0]>=2.f)) common|=RL_STAIR_FLOOR_LEFT_LOAD;
+    if (!(s->wheel_up_estimate_n[1]>=2.f)) common|=RL_STAIR_FLOOR_RIGHT_LOAD;
+    if (!load_known(s) || !(s->wheel_up_estimate_n[0]+s->wheel_up_estimate_n[1]>=.60f*ROBOT_WEIGHT_N)) common|=RL_STAIR_FLOOR_TOTAL_LOAD;
+    if (!(height>.30f)) common|=RL_STAIR_FLOOR_HEIGHT_MIN;
+    quiet=rolling=common;
+    if (!(fabsf(s->pitch)<=5.f*DEG_2_RAD)) quiet|=RL_STAIR_FLOOR_PITCH;
+    if (!(fabsf(s->roll)<=5.f*DEG_2_RAD)) quiet|=RL_STAIR_FLOOR_ROLL;
+    if (!(rate<=.35f*.35f)) quiet|=RL_STAIR_FLOOR_RATE;
+    if (!(fabsf(s->accel_up)<=1.f)) quiet|=RL_STAIR_FLOOR_ACCEL_UP;
+    if (!(fabsf(s->pitch)<=.16f)) rolling|=RL_STAIR_FLOOR_PITCH;
+    if (!(fabsf(s->roll)<=.13f)) rolling|=RL_STAIR_FLOOR_ROLL;
+    if (!(rate<=.75f*.75f)) rolling|=RL_STAIR_FLOOR_RATE;
+    if (!(height<.46f)) rolling|=RL_STAIR_FLOOR_HEIGHT_MAX;
+    if (!(fabsf(s->wheel_to_root_m[0]-s->wheel_to_root_m[1])<=.045f)) rolling|=RL_STAIR_FLOOR_HEIGHT_DIFF;
+    if (!(fabsf(s->accel_up)<=1.50f)) rolling|=RL_STAIR_FLOOR_ACCEL_UP;
+    if (!(fabsf(s->accel_forward)<=3.f)) rolling|=RL_STAIR_FLOOR_ACCEL_FORWARD;
+    if (!(s->vx_estimate>=.60f)) rolling|=RL_STAIR_FLOOR_SPEED;
+    if (!(s->wheel_forward_mps[0]>=.55f)) rolling|=RL_STAIR_FLOOR_LEFT_SPEED;
+    if (!(s->wheel_forward_mps[1]>=.55f)) rolling|=RL_STAIR_FLOOR_RIGHT_SPEED;
+    if (!(fabsf(s->wheel_forward_mps[0]-s->wheel_forward_mps[1])<=.60f)) rolling|=RL_STAIR_FLOOR_SPEED_DIFF;
+    if (!(fabsf(.5f*(s->wheel_forward_mps[0]+s->wheel_forward_mps[1])-s->vx_estimate)<=.60f)) rolling|=RL_STAIR_FLOOR_SPEED_AGREEMENT;
+    h->floor_quiet_unmet=quiet;
+    h->floor_rolling_unmet=rolling;
+}
+
 static int condition_for(RLStairHandoff *h, uint32_t now, int value, uint32_t hold)
 {
     if (!value) {
@@ -448,11 +541,13 @@ void RLStairUpdate(RLStairHandoff *h, const RLStairSample *s)
             return;
         }
     } else if (!s->can_enter || !s->link_fresh || !s->feedback_fresh || !known_pose(s)) {
+        h->detect_valid = 0u;
         forget_approach(h);
         return;
     }
 
     if (h->have_sample && s->imu_sequence == h->imu_sequence) {
+        if (h->phase == RL_STAIR_IDLE) h->detect_valid = 0u;
         h->condition = h->wheel_shock_mask = 0u;
         h->have_approach_brake = 0u;
         h->rolling_floor_ms = 0u;
@@ -465,17 +560,61 @@ void RLStairUpdate(RLStairHandoff *h, const RLStairSample *s)
     }
 
     const uint32_t sample_dt_ms = now-h->last_sample_tick;
+    const int sample_contiguous = h->have_sample && sample_dt_ms > 0u && sample_dt_ms <= SAMPLE_MAX_GAP_MS;
+    if (h->phase == RL_STAIR_IDLE) {
+        h->brake_unmet = (!sample_contiguous ? RL_STAIR_BRAKE_INTERVAL : 0u) |
+            (!(s->accel_forward <= -APPROACH_BRAKE_DECEL_MPS2) ? RL_STAIR_BRAKE_ACCEL : 0u) |
+            (!(h->wheel_speed_last[0] >= APPROACH_BRAKE_MIN_WHEEL_MPS) ? RL_STAIR_BRAKE_LEFT_SPEED : 0u) |
+            (!(h->wheel_speed_last[1] >= APPROACH_BRAKE_MIN_WHEEL_MPS) ? RL_STAIR_BRAKE_RIGHT_SPEED : 0u);
+    }
     const int braked = h->phase == RL_STAIR_IDLE && forward_brake_recent(h, s);
+    if (h->phase == RL_STAIR_IDLE && !braked) h->brake_unmet |= RL_STAIR_BRAKE_RECENT;
     uint32_t first_shock = now, first_strong = now;
     const int quick = h->phase == RL_STAIR_IDLE ? quick_impact(h,s,braked,&first_shock,&first_strong) : 0;
     const int support_usable=!RLStairEngaged(h) || support_feedback_usable(h,s);
+    if (h->phase == RL_STAIR_IDLE) diagnose_floor(h,s);
     sample_height(h,s,support_usable);
     if (h->phase == RL_STAIR_IDLE) {
+        if (h->rolling_floor_ms < ROLLING_FLOOR_MS) h->floor_rolling_unmet |= RL_STAIR_FLOOR_DURATION;
         const int arrived = h->have_anchor && (uint32_t)(now-h->anchor_tick) <= ANCHOR_MAX_AGE_MS;
         const int holdover = !arrived && (quick & QUICK_IMPACT_STRONG) &&
                              credible_approach_holdover(h,s);
-        if ((arrived && quick) || holdover ||
-            condition_for(h, now, arrived && braked && impact(s), RL_STAIR_IMPACT_MS)) {
+        const int triggered = (arrived && quick) || holdover ||
+            condition_for(h, now, arrived && braked && impact(s), RL_STAIR_IMPACT_MS);
+        uint32_t unmet = 0u;
+        const float rear = fmaxf(s->swing[0], s->swing[1]);
+        h->impact_evidence_unmet =
+            (!(s->pitch_rate > 10.0f * DEG_2_RAD) ? RL_STAIR_IMPACT_RATE : 0u) |
+            (!(isfinite(s->vx_estimate) && s->vx_cmd-s->vx_estimate > 0.20f) ? RL_STAIR_IMPACT_SPEED_GAP : 0u) |
+            (!(s->pitch > 12.0f * DEG_2_RAD) ? RL_STAIR_IMPACT_PITCH : 0u) |
+            (!(rear > 20.0f * DEG_2_RAD) ? RL_STAIR_IMPACT_SWING : 0u);
+        if (!h->have_anchor) unmet |= RL_STAIR_DETECT_ANCHOR;
+        if (!arrived) unmet |= RL_STAIR_DETECT_ANCHOR_FRESH;
+        if (!braked) unmet |= RL_STAIR_DETECT_BRAKE;
+        if (!(s->pitch > 6.0f * DEG_2_RAD)) unmet |= RL_STAIR_DETECT_PITCH;
+        if (!(rear > 14.0f * DEG_2_RAD)) unmet |= RL_STAIR_DETECT_REAR_SWING;
+        if (!(s->pitch_rate > 10.0f * DEG_2_RAD ||
+              (isfinite(s->vx_estimate) && s->vx_cmd-s->vx_estimate > 0.20f) ||
+              s->pitch > 12.0f * DEG_2_RAD || rear > 20.0f * DEG_2_RAD))
+            unmet |= RL_STAIR_DETECT_IMPACT_EVIDENCE;
+        if (!h->condition || (uint32_t)(now-h->condition_tick) < RL_STAIR_IMPACT_MS)
+            unmet |= RL_STAIR_DETECT_IMPACT_HOLD;
+        if (!sample_contiguous) unmet |= RL_STAIR_DETECT_SAMPLE_INTERVAL;
+        if (!(quick & QUICK_IMPACT_STRONG)) unmet |= RL_STAIR_DETECT_HOLDOVER_STRONG;
+        if (!h->have_anchor || (uint32_t)(now-h->anchor_tick) > IMPACT_ANCHOR_HOLDOVER_MS)
+            unmet |= RL_STAIR_DETECT_HOLDOVER_ANCHOR;
+        for (unsigned i=0;i<2;++i) {
+            h->holdover_unmet[i] =
+                (!(fabsf(h->tread_estimate_m[i]) <= IMPACT_ANCHOR_RESIDUAL_M) ? RL_STAIR_HOLDOVER_RESIDUAL : 0u) |
+                (!(fabsf(s->wheel_to_root_m[i]-RL_STAIR_APPROACH_M) <= RL_STAIR_APPROACH_TOL_M) ? RL_STAIR_HOLDOVER_HEIGHT : 0u) |
+                (!(fabsf(s->swing[i]) <= RL_CONTROL_MOTION_SWING_LIMIT_RAD) ? RL_STAIR_HOLDOVER_SWING : 0u);
+            if (h->holdover_unmet[i])
+                unmet |= i ? RL_STAIR_DETECT_HOLDOVER_RIGHT : RL_STAIR_DETECT_HOLDOVER_LEFT;
+        }
+        h->detect_unmet = unmet;
+        h->detect_tick_ms = now;
+        h->detect_valid = 1u;
+        if (triggered) {
             h->impact_start_tick = holdover ? first_strong : quick ? first_shock : h->condition_tick;
             h->impact_tick = now;
             h->stair_adopted_tick = h->supported_tick = h->motion_adopted_tick = 0u;

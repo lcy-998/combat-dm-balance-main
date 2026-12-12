@@ -18,9 +18,11 @@
 #define RL_OWNER_RL 1u /* Motion050 */
 #define RL_OWNER_STAIR 2u
 #define RL_OWNER_INHIBITED 3u
+#define RL_OWNER_JUMP 4u
 
 enum { RL_FAULT_NONE=0u, RL_FAULT_INPUT=1u, RL_FAULT_COMMAND=2u,
-       RL_FAULT_PD=3u, RL_FAULT_COMPENSATION=4u, RL_FAULT_STAIR_STOP=5u };
+       RL_FAULT_PD=3u, RL_FAULT_COMPENSATION=4u, RL_FAULT_STAIR_STOP=5u,
+       RL_FAULT_JUMP_STOP=6u };
 typedef struct {
     float command_m;
     uint8_t initialized;
@@ -48,7 +50,8 @@ typedef struct {
 static inline unsigned RLControlOwner(const RLControlState *state)
 {
     return !state->active ? RL_OWNER_LQR :
-        (state->actor == RL_ACTOR_STAIR ? RL_OWNER_STAIR : RL_OWNER_RL);
+        (state->actor == RL_ACTOR_STAIR ? RL_OWNER_STAIR :
+         state->actor == RL_ACTOR_JUMP ? RL_OWNER_JUMP : RL_OWNER_RL);
 }
 
 /* Invalidate old in-flight commands without resetting PD or previous. */

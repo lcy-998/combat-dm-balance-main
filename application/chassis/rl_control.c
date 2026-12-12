@@ -42,6 +42,16 @@ static int command_usable(const RLShadowCommand *command, uint32_t now_tick, uin
                 return 0;
         return 1;
     }
+    if (actor == RL_ACTOR_JUMP) {
+        if (command->preview.observation[22] < 0.0f ||
+            command->preview.observation[22] > 0.5f ||
+            command->preview.observation[23] != 0.0f ||
+            fabsf(command->preview.observation[24] - 0.68f) > 1e-6f) return 0;
+        for (unsigned i=0; i<6; ++i)
+            if (fabsf(command->preview.target[i]) > ((i==2u || i==5u)?80.0f:1.5f)+1e-6f)
+                return 0;
+        return 1;
+    }
     /* Decode using this packet's original Actor input height, not the newer
        live height. Transport legitimately overlaps a changed height command;
        already computed absolute targets must never be recentered in flight. */

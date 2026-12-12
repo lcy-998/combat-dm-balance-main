@@ -2,10 +2,11 @@
 #define RL_SHADOW_H
 
 #include "rl_motion31.h"
+#include "rl_jump.h"
 
 #include <stdint.h>
 
-enum { RL_ACTOR_MOTION=0u, RL_ACTOR_STAIR=1u };
+enum { RL_ACTOR_MOTION=0u, RL_ACTOR_STAIR=1u, RL_ACTOR_JUMP=2u };
 
 typedef struct {
     uint32_t sequence;
@@ -30,6 +31,7 @@ typedef struct {
     float applied_wheel_current_raw[2];
     float leg_length_m[2]; /* left, right; spring compensation input */
     float leg_spread_rad[2]; /* left, right; spring compensation input */
+    RLJumpHandoff jump_handoff;
     RLMotion31Snapshot motion;
 } RLShadowSnapshot;
 

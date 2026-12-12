@@ -3,37 +3,30 @@
 #include <string.h>
 
 volatile RLCaptureBuffer g_rl_capture;
-static uint32_t trigger_owner;
 _Static_assert(sizeof(RLCaptureRecord)%4u==0u,"capture must be 32-bit aligned");
 
-void RLCaptureArm(uint32_t post_records)
-{
-    RLCaptureArmForOwner(post_records, RL_OWNER_RL);
-}
-
-void RLCaptureArmForOwner(uint32_t post_records, uint32_t owner)
+void RLCaptureArm(void)
 {
     /* count/write_index delimit valid records; don't erase 50 KiB on the PD path. */
     memset((void *)&g_rl_capture,0,offsetof(RLCaptureBuffer, records));
-    trigger_owner=owner;
     g_rl_capture.schema_version=RL_CAPTURE_VERSION;
     g_rl_capture.record_bytes=sizeof(RLCaptureRecord);
     g_rl_capture.capacity=RL_CAPTURE_CAPACITY;
-    g_rl_capture.post_records=post_records<RL_CAPTURE_CAPACITY?post_records:RL_CAPTURE_CAPACITY-1u;
     g_rl_capture.armed=1u;
 }
 
 void RLCapturePush(const RLShadowSnapshot *feedback, const RLShadowCommand *command,
-                    const RLControlFrame *control)
+                    const RLControlFrame *control, uint32_t stair_fault, int zero_force,
+                    uint32_t entry_unmet, int entry_sample_valid, const RLStairHandoff *stair)
 {
     if (!g_rl_capture.armed || g_rl_capture.frozen || feedback==NULL || control==NULL) return;
     RLCaptureRecord r={0};
     r.sequence=++g_rl_capture.records_written;
     r.frame_begin=r.sequence*2u;r.frame_end=r.frame_begin;
-    r.tick_ms=control->tick_ms;r.owner=control->owner;r.fault=control->fault;
+    r.tick_ms=control->tick_ms;r.owner=control->owner;r.fault=control->fault;r.stair_fault=stair_fault;
     r.control_epoch=control->control_epoch;r.adopted_sequence=control->adopted_sequence;
     r.adopted_tick_ms=control->adopted_tick_ms;r.previous_source=feedback->previous_source;
-    r.valid_mask=4u|((control->owner==RL_OWNER_RL || control->owner==RL_OWNER_STAIR)?2u:0u);
+    r.valid_mask=4u|((control->owner==RL_OWNER_RL || control->owner==RL_OWNER_STAIR || control->owner==RL_OWNER_JUMP)?2u:0u);
     r.feedback_valid_mask=feedback->feedback_valid_mask;
     memcpy(r.feedback_receive_tick_ms,feedback->feedback_receive_tick_ms,sizeof(r.feedback_receive_tick_ms));
     r.imu_update_tick_ms=feedback->imu_update_tick_ms;
@@ -55,6 +48,19 @@ void RLCapturePush(const RLShadowSnapshot *feedback, const RLShadowCommand *comm
     memcpy(r.spring_motor_nm,control->spring_motor_nm,sizeof(r.spring_motor_nm));
     memcpy(r.final_motor_command_nm,control->final_motor_nm,sizeof(r.final_motor_command_nm));
     memcpy(r.wheel_command_raw,control->wheel_current_raw,sizeof(r.wheel_command_raw));
+    r.stair_entry_unmet=entry_unmet;r.stair_entry_sample_valid=(uint32_t)(entry_sample_valid!=0);
+    if (stair!=NULL) {
+        r.stair_detect_valid=stair->detect_valid;r.stair_detect_tick_ms=stair->detect_tick_ms;
+        r.stair_detect_unmet=stair->detect_unmet;r.stair_brake_unmet=stair->brake_unmet;
+        r.stair_impact_evidence_unmet=stair->impact_evidence_unmet;
+        r.stair_floor_quiet_unmet=stair->floor_quiet_unmet;r.stair_floor_rolling_unmet=stair->floor_rolling_unmet;
+        memcpy(r.stair_quick_unmet,stair->quick_unmet,sizeof(r.stair_quick_unmet));
+        memcpy(r.stair_holdover_unmet,stair->holdover_unmet,sizeof(r.stair_holdover_unmet));
+        memcpy(r.stair_shock_normal_unmet,stair->shock_normal_unmet,sizeof(r.stair_shock_normal_unmet));
+        memcpy(r.stair_shock_braked_unmet,stair->shock_braked_unmet,sizeof(r.stair_shock_braked_unmet));
+        memcpy(r.stair_shock_staged_unmet,stair->shock_staged_unmet,sizeof(r.stair_shock_staged_unmet));
+        memcpy(r.stair_shock_strong_unmet,stair->shock_strong_unmet,sizeof(r.stair_shock_strong_unmet));
+    }
     volatile RLCaptureRecord *slot=&g_rl_capture.records[g_rl_capture.write_index];
     slot->frame_begin=r.frame_begin|1u;
     __atomic_thread_fence(__ATOMIC_RELEASE);
@@ -63,10 +69,9 @@ void RLCapturePush(const RLShadowSnapshot *feedback, const RLShadowCommand *comm
     slot->frame_begin=r.frame_end;
     g_rl_capture.write_index=(g_rl_capture.write_index+1u)%RL_CAPTURE_CAPACITY;
     if (g_rl_capture.count<RL_CAPTURE_CAPACITY) g_rl_capture.count++;
-    if (!g_rl_capture.triggered &&
-        ((control->owner==trigger_owner && g_rl_capture.owner_previous!=trigger_owner) || control->fault)) {
-        g_rl_capture.triggered=1u;g_rl_capture.remaining=g_rl_capture.post_records;
-    } else if (g_rl_capture.triggered && g_rl_capture.remaining) g_rl_capture.remaining--;
-    if (g_rl_capture.triggered && !g_rl_capture.remaining) g_rl_capture.frozen=1u;
+    if (zero_force) {
+        g_rl_capture.triggered=1u;
+        g_rl_capture.frozen=1u;
+    }
     g_rl_capture.owner_previous=control->owner;
 }

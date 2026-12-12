@@ -198,7 +198,7 @@ static void publish_debug(const RLShadowSnapshot *sample)
         d->control_epoch=sample->control_epoch;
         d->adopted_sequence=sample->adopted_sequence;
         d->previous_source=sample->previous_source;
-        if (sample->controller_owner==RL_OWNER_RL || sample->controller_owner==RL_OWNER_STAIR) {
+        if (sample->controller_owner==RL_OWNER_RL || sample->controller_owner==RL_OWNER_STAIR || sample->controller_owner==RL_OWNER_JUMP) {
             memcpy(rl_leg_torque,sample->applied_leg_torque_motor_nm,sizeof(rl_leg_torque));
             rl_wheel_torque[0]=-sample->applied_wheel_current_raw[0]/RL_MOTION31_WHEEL_CURRENT_PER_NM;
             rl_wheel_torque[1]= sample->applied_wheel_current_raw[1]/RL_MOTION31_WHEEL_CURRENT_PER_NM;
@@ -322,6 +322,7 @@ void RLShadowTask(void const *argument)
         RLMotion31Preview preview;
         float action[RL_MOTION31_ACTION_SIZE];
         const int stair = sample.requested_actor == RL_ACTOR_STAIR;
+        const int jump = sample.requested_actor == RL_ACTOR_JUMP;
         const int observation_status = stair
             ? RLStairBuildObservation(&sample.motion, preview.observation)
             : RLMotion31BuildObservation(&sample.motion, preview.observation);
@@ -345,7 +346,7 @@ void RLShadowTask(void const *argument)
             commit_debug();
             continue;
         }
-        if (!stair && !network_ready) {
+        if (!stair && !jump && !network_ready) {
             if (network_init() != 0) {
                 working_debug.failure = 1u;
                 publish_debug(&sample);
@@ -356,9 +357,16 @@ void RLShadowTask(void const *argument)
             network_ready = 1u;
         }
         working_debug.inference_start_tick_ms=xTaskGetTickCount();
+        float jump_observation[RL_JUMP_OBS];
+        if (jump) {
+            memcpy(jump_observation, preview.observation, 25u*sizeof(float));
+            jump_observation[25]=(float)(sample.tick_ms-sample.jump_handoff.phase_tick_ms)*.001f;
+            jump_observation[26]=jump_observation[25]*(1000.0f/850.0f);
+        }
         const int inference_status = stair
             ? stair_run(preview.observation, action, preview.target)
-            : network_run(preview.observation, action);
+            : jump ? RLJumpInfer(jump_observation, action)
+                   : network_run(preview.observation, action);
         working_debug.inference_end_tick_ms=xTaskGetTickCount();
         if ((uint32_t)(working_debug.inference_end_tick_ms-working_debug.inference_start_tick_ms)>10u)
             working_debug.inference_deadline_miss_count++;
@@ -374,8 +382,9 @@ void RLShadowTask(void const *argument)
             working_debug.raw_action[i] = action[i];
         }
         working_debug.stage = 3u;
-        if (!stair && RLMotion31DecodeOutput(action, sample.motion.command_height_m,
-                                         preview.target) != 0) {
+        if ((jump && RLJumpDecode(sample.motion.command_vx_m_s, action, preview.target) != 0) ||
+            (!stair && !jump && RLMotion31DecodeOutput(action, sample.motion.command_height_m,
+                                         preview.target) != 0)) {
             working_debug.failure = 6u;
             publish_debug(&sample);
             publish_command(&sample, NULL, NULL, 0);

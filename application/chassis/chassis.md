@@ -27,6 +27,7 @@
 模型来自 `wheel_leg_mcu_3actors/models`：Motion 为 `motion050_d23d1814.onnx`（SHA256 `100f6d7a5af04970b1e9ba566ed0a7c610429aa6794caed1dbe10a6a615505b7`），Stair 为 `stair.onnx`（SHA256 `b9b2e2789c626ebc3b122dee3ae942509a8fdeb0cd3044b343d887019955fe77`）。Motion 使用 `tjb_network`；Stair 的 MLP 由 ST Edge AI 生成到 `X-CUBE-AI/App/stair_network*`，`rl_shadow.c` 对 Tanh 均值调用一次三次物理解码。新模型的图内解码常量与现有解码一致；模型包中的 Stair 清单及 golden 数据对应旧模型。
 
 - 台阶检测自动启用，无需 `changeL` 开关。`changeL` 仍用于原有腿长控制。
+- 暂时将 `CHASSIS_NO_FOLLOW` 用作小陀螺模式：目标偏航角速度为 10 rad/s，沿用自旋软启动和退出减速，前进指令置零；该模式不再触发 Jump。
 - 检测还要求驾驶模式、Motion 已实际接管、非跳跃、反馈有效、已采用高度 0.40±0.04 m、前进指令严格大于 1.20 m/s、偏航指令绝对值不超过 1.0 rad/s。撞阶使用轮速、减速、姿态与地面基准，详细门限以 `rl_stair.c` 为准。
 - Stair 实际接管后，两轮台面估计高度均为 0.12–0.28 m，每轮估算承重至少 2 N、总承重至少车重的 60%，机体高度至少 0.20 m 且腿摆角在 Motion 接收范围内，最近 160 ms 内累计合格至少 150 ms，才请求回切。采用 Motion 包前每拍复查。
 - 交接通过 epoch 和实际采用状态仲裁，前三个有效包按 1/3、2/3、1 混合。Stair 期间及首个返回 Motion 的观测使用零前进、零转向和 0.25 m 高度；之后恢复驾驶速度、转向和保留的高度请求。

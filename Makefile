@@ -154,6 +154,7 @@ application/chassis/rl_control.c \
 application/chassis/rl_capture.c \
 application/chassis/rl_shadow.c \
 application/chassis/rl_stair.c \
+application/chassis/rl_jump.c \
 application/chassis/rl_policy_core.c \
 application/cmd/robot_cmd.c \
 application/robot.c \
@@ -169,6 +170,9 @@ X-CUBE-AI/App/tjb_network_data_params.c \
 X-CUBE-AI/App/stair_network.c \
 X-CUBE-AI/App/stair_network_data.c \
 X-CUBE-AI/App/stair_network_data_params.c \
+X-CUBE-AI/App/jump_network.c \
+X-CUBE-AI/App/jump_network_data.c \
+X-CUBE-AI/App/jump_network_data_params.c \
 X-CUBE-AI/App/tjb_recover.c \
 X-CUBE-AI/App/tjb_recover_data.c \
 X-CUBE-AI/App/tjb_recover_data_params.c
@@ -182,11 +186,11 @@ $(BALANCE_CPP_SOURCES)
 
 # ASM sources
 ASM_SOURCES =  \
-startup_stm32h723xx.s
+startup_stm32h723xx.s \
+Middlewares/Third_Party/SEGGER/RTT/SEGGER_RTT_ASM_ARMv7M.s
 
 # ASM sources
-ASMM_SOURCES = \
-Middlewares/Third_Party/SEGGER/RTT/SEGGER_RTT_ASM_ARMv7M.S
+ASMM_SOURCES =
 
 
 #######################################
