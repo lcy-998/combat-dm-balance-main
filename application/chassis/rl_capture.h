@@ -3,7 +3,10 @@
 #include "rl_control.h"
 #include "rl_stair.h"
 
-#define RL_CAPTURE_VERSION 3u
+#define RL_CAPTURE_VERSION 4u
+#define RL_CAPTURE_STATUS_VERSION 2u
+#define RL_CAPTURE_STATUS_CAPACITY 128u
+#define RL_CAPTURE_STATUS_PERIOD_MS 50u
 #ifndef RL_CAPTURE_CAPACITY
 #define RL_CAPTURE_CAPACITY 128u
 #endif
@@ -27,6 +30,7 @@ typedef struct {
     uint32_t stair_floor_quiet_unmet, stair_floor_rolling_unmet, stair_holdover_unmet[2];
     uint32_t stair_shock_normal_unmet[2], stair_shock_braked_unmet[2];
     uint32_t stair_shock_staged_unmet[2], stair_shock_strong_unmet[2];
+    uint32_t stair_stale_reason, stair_stale_sample_gap_ms;
     uint32_t frame_end;
 } RLCaptureRecord;
 
@@ -37,10 +41,31 @@ typedef struct {
     RLCaptureRecord records[RL_CAPTURE_CAPACITY];
 } RLCaptureBuffer;
 
+/* A separate 20 Hz history keeps all Stair masks for over five seconds. */
+typedef struct {
+    uint32_t frame_begin, sequence, tick_ms, owner, fault, stair_fault;
+    uint32_t stair_phase, jump_phase, requested_actor, control_epoch;
+    uint32_t entry_unmet, entry_sample_valid, detect_valid, detect_tick_ms, detect_unmet;
+    uint32_t brake_unmet, impact_evidence_unmet, quick_unmet[2];
+    uint32_t floor_quiet_unmet, floor_rolling_unmet, holdover_unmet[2];
+    uint32_t shock_normal_unmet[2], shock_braked_unmet[2];
+    uint32_t shock_staged_unmet[2], shock_strong_unmet[2];
+    uint32_t stair_stale_reason, stair_stale_sample_gap_ms;
+    uint32_t frame_end;
+} RLCaptureStatusRecord;
+
+typedef struct {
+    uint32_t schema_version, record_bytes, capacity, count, write_index;
+    uint32_t records_written, last_tick_ms, frozen;
+    RLCaptureStatusRecord records[RL_CAPTURE_STATUS_CAPACITY];
+} RLCaptureStatusBuffer;
+
 extern volatile RLCaptureBuffer g_rl_capture;
+extern volatile RLCaptureStatusBuffer g_rl_capture_status;
 /* Control owner is sole producer. Arm only from its setup/safe configuration. */
 void RLCaptureArm(void);
 void RLCapturePush(const RLShadowSnapshot *feedback, const RLShadowCommand *command,
                     const RLControlFrame *control, uint32_t stair_fault, int zero_force,
-                    uint32_t entry_unmet, int entry_sample_valid, const RLStairHandoff *stair);
+                    uint32_t entry_unmet, int entry_sample_valid, const RLStairHandoff *stair,
+                    uint32_t jump_phase, uint32_t stale_reason, uint32_t stale_sample_gap_ms);
 #endif

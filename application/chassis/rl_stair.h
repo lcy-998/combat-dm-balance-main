@@ -6,7 +6,7 @@
 /* External detection and handoff gates for the 20 cm Stair Actor. */
 #define RL_STAIR_APPROACH_M 0.40f
 #define RL_STAIR_APPROACH_TOL_M 0.04f
-#define RL_STAIR_APPROACH_MIN_VX_MPS 1.20f
+#define RL_STAIR_APPROACH_MIN_VX_MPS 0.80f
 #define RL_STAIR_APPROACH_MAX_YAW_RAD_S 1.0f
 #define RL_STAIR_GOAL_M 0.25f
 #define RL_STAIR_LINK_MAX_AGE_MS 50u
@@ -27,9 +27,18 @@ typedef enum {
     RL_STAIR_OK, RL_STAIR_STALE, RL_STAIR_POSE, RL_STAIR_TIMEOUT, RL_STAIR_POLICY
 } RLStairFault;
 
+/* Latched only on RL_STAIR_STALE; multiple causes may be present. */
+enum {
+    RL_STAIR_STALE_LINK=1u<<0, RL_STAIR_STALE_FEEDBACK=1u<<1,
+    RL_STAIR_STALE_POSE=1u<<2, RL_STAIR_STALE_SAMPLE_GAP=1u<<3,
+    RL_STAIR_STALE_LEG_OFFLINE=1u<<4, RL_STAIR_STALE_FEEDBACK_AGE=1u<<5,
+    RL_STAIR_STALE_MOTION_INVALID=1u<<6
+};
+
 typedef struct {
     uint32_t tick_ms, imu_sequence;
     int link_fresh, feedback_fresh, can_enter;
+    uint32_t feedback_unmet; /* RL_STAIR_STALE_LEG_OFFLINE/FEEDBACK_AGE/MOTION_INVALID */
     float vx_cmd, vx_estimate, pitch, roll, pitch_rate, roll_rate, omega_squared, accel_up;
     float accel_forward; /* gravity removed, along chassis forward in the body frame */
     float swing[2], wheel_to_root_m[2], wheel_up_estimate_n[2], wheel_forward_mps[2]; /* physical L/R */
@@ -47,7 +56,9 @@ typedef struct {
 
 /* Diagnostic masks: a set bit is an unmet condition, not a fault.
  * Entry is evaluated every task. Detection masks are valid only when
- * detect_valid is nonzero, and describe the last IDLE detection sample. */
+ * detect_valid is nonzero, and describe the last IDLE detection sample.
+ * ANCHOR and HOLDOVER detection bits are reserved and always clear: ground
+ * reference is diagnostic only and is not a handoff condition. */
 enum {
     RL_STAIR_ENTRY_LINK=1u<<0, RL_STAIR_ENTRY_MODE=1u<<1,
     RL_STAIR_ENTRY_PHASE=1u<<2, RL_STAIR_ENTRY_JUMP=1u<<3,
@@ -106,6 +117,7 @@ typedef struct {
     uint32_t impact_start_tick, impact_tick, stair_adopted_tick, supported_tick, motion_adopted_tick;
     uint32_t last_sample_tick, imu_sequence, anchor_tick, condition_tick;
     uint32_t support_shock_tick;
+    uint32_t stale_reason, stale_sample_gap_ms;
     float root_m, root_vz, bias, accel_last, height_last;
     float wheel_speed_last[2], swing_last[2], swing_at_shock[2];
     uint32_t shock_tick[2];
@@ -124,7 +136,7 @@ typedef struct {
 /* First unmet return condition, in the order listed. */
 typedef enum {
     RL_STAIR_RETURN_READY = 0, RL_STAIR_RETURN_INACTIVE = 1,
-    RL_STAIR_RETURN_NO_ADOPTION = 2, RL_STAIR_RETURN_NO_ANCHOR = 3,
+    RL_STAIR_RETURN_NO_ADOPTION = 2, RL_STAIR_RETURN_NO_ANCHOR = 3, /* reserved */
     /* Codes 4 and 5 were the removed tread-height conditions. */
     RL_STAIR_RETURN_LOAD_INVALID = 6, RL_STAIR_RETURN_LEFT_LOAD = 7,
     RL_STAIR_RETURN_RIGHT_LOAD = 8, RL_STAIR_RETURN_TOTAL_LOAD = 9,
@@ -146,6 +158,7 @@ typedef struct {
     uint32_t entry_unmet, entry_sample_valid, detect_valid, detect_tick_ms, detect_unmet, brake_unmet, impact_evidence_unmet, quick_unmet[2];
     uint32_t floor_quiet_unmet, floor_rolling_unmet, holdover_unmet[2];
     uint32_t shock_normal_unmet[2], shock_braked_unmet[2], shock_staged_unmet[2], shock_strong_unmet[2];
+    uint32_t stale_reason, stale_sample_gap_ms;
 } RLStairDebug;
 
 extern volatile RLStairDebug g_rl_stair_debug;

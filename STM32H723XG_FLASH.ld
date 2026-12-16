@@ -178,6 +178,14 @@ SECTIONS
     . = ALIGN(8);
   } >RAM_D1
 
+  /* Initialized explicitly by RLCaptureArm; cache is cleaned for J-Link. */
+  .capture_status (NOLOAD) :
+  {
+    . = ALIGN(32);
+    *(.capture_status)
+    . = ALIGN(32);
+  } >RAM_D1
+
   /* Uninitialized data section */
   . = ALIGN(4);
   .bss :

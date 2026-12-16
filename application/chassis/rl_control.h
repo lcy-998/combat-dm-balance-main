@@ -78,7 +78,8 @@ RLControlDecision RLControlStep(RLControlState *state,
                                 const RLShadowCommand *command);
 /* Called by the real 200Hz control owner. Recomputes PD on every call, even
    when no new policy target arrives. State commits only after all six outputs validate.
-   Nonzero return keeps the existing LQR path and latches RL fault until mode reset. */
+   Nonzero return reports that no RL output was committed. The caller may use
+   LQR before first adoption; after adoption it must stop on execution failure. */
 int RLControlExecute(RLControlState *state,
                      uint32_t now_ms, int normal_lqr,
                      const RLShadowSnapshot *current, const RLShadowCommand *command,

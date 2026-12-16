@@ -154,7 +154,7 @@ static int execution_fault(RLControlState *state, RLControlFrame *out, unsigned 
 {
     state->fault = (uint8_t)reason;
     state->active = 0u; state->ready = 0u; state->epoch++;
-    out->owner = RL_OWNER_LQR; out->fault = reason; out->control_epoch = state->epoch;
+    out->owner = RL_OWNER_INHIBITED; out->fault = reason; out->control_epoch = state->epoch;
     return -1;
 }
 

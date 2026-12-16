@@ -9,18 +9,18 @@ int main(int argc,char **argv)
     RLShadowSnapshot s={0};RLControlFrame frame={0};RLShadowCommand c={0};
     s.motion.joint_position_rad[0]=.2f;
     for(unsigned i=0;i<RL_CAPTURE_CAPACITY+10u;++i){
-        frame.tick_ms=i*5u;RLCapturePush(&s,NULL,&frame,0,0,0,0,NULL);
+        frame.tick_ms=i*5u;RLCapturePush(&s,NULL,&frame,0,0,0,0,NULL,0,0,0);
     }
     assert(g_rl_capture.count==RL_CAPTURE_CAPACITY && !g_rl_capture.triggered);
     frame.owner=RL_OWNER_RL;frame.tick_ms+=5;
     frame.tau_pd_nm[0]=8;frame.final_motor_nm[0]=2;
     c.valid=1;c.snapshot_sequence=99;c.previous_source=RL_PREVIOUS_INIT_PROXY;
     c.preview.observation[24]=.68f;
-    RLCapturePush(&s,&c,&frame,3,1,0,0,NULL);
+    RLCapturePush(&s,&c,&frame,3,1,0,0,NULL,0,0,0);
     assert(g_rl_capture.triggered);
     assert(g_rl_capture.frozen);
     const unsigned count=g_rl_capture.records_written;
-    RLCapturePush(&s,&c,&frame,0,1,0,0,NULL);assert(g_rl_capture.records_written==count);
+    RLCapturePush(&s,&c,&frame,0,1,0,0,NULL,0,0,0);assert(g_rl_capture.records_written==count);
     const unsigned last=(g_rl_capture.write_index+RL_CAPTURE_CAPACITY-1u)%RL_CAPTURE_CAPACITY;
     assert(g_rl_capture.records[last].frame_begin==g_rl_capture.records[last].frame_end);
     assert(!(g_rl_capture.records[last].frame_begin&1));
