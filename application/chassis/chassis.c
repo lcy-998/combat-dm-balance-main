@@ -466,10 +466,10 @@ void getStateData()
     // 获取c板陀螺仪数据 （由于安装正方向与官方推荐不一致）
     yaw = IMU_data->Yaw * DEGREE_2_RAD;
     yaw_dot = IMU_data->Gyro[2];
-    pitch = -IMU_data->Pitch * DEGREE_2_RAD;
-    pitch_dot = -IMU_data->Gyro[0];
-    roll = IMU_data->Roll * DEGREE_2_RAD;
-    roll_dot = IMU_data->Gyro[1];
+    pitch = IMU_data->Pitch * DEGREE_2_RAD;
+    pitch_dot = IMU_data->Gyro[0];
+    roll = -IMU_data->Roll * DEGREE_2_RAD;
+    roll_dot = -IMU_data->Gyro[1];
 
     // yaw的处理,进行360度连续化,并且计算总的旋转角度,这个值对于后续的控制很重要,需要保证其正确性
     if ((yawlast - yaw) > PI)
@@ -495,7 +495,7 @@ void getStateData()
     theta_b_dot = pitch_dot;
     // 加入死区避免过大的thetab权重导致后退
     // 速度需要滤波以防打滑
-    float acc_b[3] = {IMU_data->Accel[1], IMU_data->Accel[0], IMU_data->Accel[2]};
+    float acc_b[3] = {IMU_data->Accel[1], -IMU_data->Accel[0], IMU_data->Accel[2]};
     float eul_deg[3] = {roll * RAD_2_DEG, pitch * RAD_2_DEG, yaw * RAD_2_DEG};
     s_dot = WorldXSpeedKF(del_t, acc_b, eul_deg, s_dot, NULL);
 }
@@ -906,8 +906,8 @@ static RLShadowSnapshot CurrentRLSnapshot(void)
     out.driver_reported_leg_torque_motor_nm[3]=jiont_motorrb->measure.tor;
     out.driver_reported_wheel_current_raw[0]=motor_l->measure.real_current;
     out.driver_reported_wheel_current_raw[1]=motor_r->measure.real_current;
-    p=-IMU_data->Pitch*DEGREE_2_RAD;r=IMU_data->Roll*DEGREE_2_RAD;
-    dp=-IMU_data->Gyro[0];dr=IMU_data->Gyro[1];dy=IMU_data->Gyro[2];
+    p=IMU_data->Pitch*DEGREE_2_RAD;r=-IMU_data->Roll*DEGREE_2_RAD;
+    dp=IMU_data->Gyro[0];dr=-IMU_data->Gyro[1];dy=IMU_data->Gyro[2];
     DMMotorInstance *legs[6]={jiont_motorrb,jiont_motorrf,NULL,jiont_motorlb,jiont_motorlf,NULL};
     for (unsigned i=0;i<6;++i) {
         if (legs[i]!=NULL) {
