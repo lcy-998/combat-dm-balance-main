@@ -161,10 +161,7 @@ static int execution_fault(RLControlState *state, RLControlFrame *out, unsigned 
 int RLControlFeedbackFresh(const RLShadowSnapshot *s,uint32_t now)
 {
     if (s==NULL || (uint32_t)(now-s->tick_ms)>RL_CONTROL_COMMAND_MAX_AGE_MS ||
-        s->feedback_valid_mask!=0x3fu || s->imu_update_sequence==0u ||
-        (uint32_t)(now-s->imu_update_tick_ms)>RL_CONTROL_COMMAND_MAX_AGE_MS) return 0;
-    for (unsigned i=0;i<6u;++i)
-        if ((uint32_t)(now-s->feedback_receive_tick_ms[i])>RL_CONTROL_COMMAND_MAX_AGE_MS) return 0;
+        s->feedback_valid_mask!=0x3fu || s->imu_update_sequence==0u) return 0;
     return 1;
 }
 
