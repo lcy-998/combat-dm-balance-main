@@ -12,9 +12,55 @@ static void near(float actual, float expected)
     assert(fabsf(actual - expected) < 0.00001f);
 }
 
+static void test_attitude_against_quaternion(void)
+{
+    /* Build IMU ZYX quaternions with simultaneous X/Y tilt and varying yaw.
+       The EKF calls the X angle Pitch and the Y angle Roll. */
+    const float angles[][3] = {
+        {0.523598776f, -0.523598776f, 0.0f},
+        {0.523598776f, -0.523598776f, 1.308996939f},
+        {0.35f, 0.26f, -0.7f},
+        {-0.6f, -0.4f, 2.1f},
+        {-0.3f, 0.5f, -2.8f}
+    };
+    for (unsigned i = 0; i < sizeof(angles) / sizeof(angles[0]); ++i) {
+        const float cx = cosf(angles[i][0] / 2.0f), sx = sinf(angles[i][0] / 2.0f);
+        const float cy = cosf(angles[i][1] / 2.0f), sy = sinf(angles[i][1] / 2.0f);
+        const float cz = cosf(angles[i][2] / 2.0f), sz = sinf(angles[i][2] / 2.0f);
+        const float w = cx*cy*cz + sx*sy*sz;
+        const float x = sx*cy*cz - cx*sy*sz;
+        const float y = cx*sy*cz + sx*cy*sz;
+        const float z = cx*cy*sz - sx*sy*cz;
+        /* Match QuaternionEKF.c extraction and CurrentRLSnapshot's signs. */
+        const float pitch = atan2f(2.0f*(w*x + y*z), 2.0f*(w*w + z*z) - 1.0f);
+        const float roll = -asinf(2.0f*(w*y - x*z));
+        /* Independent reference: rotate world down into the IMU frame.
+           IMU -> FLU is [-Y, X, Z]; FLU -> model is [-Y, Z, -X]. */
+        const float gravity_imu[3] = {
+            -2.0f*(x*z - w*y),
+            -2.0f*(y*z + w*x),
+            -(1.0f - 2.0f*(x*x + y*y))
+        };
+        RLMotion31Snapshot s = {0};
+        s.previous_target_valid = 1u;
+        s.command_height_m = 0.34f;
+        float observation[RL_MOTION31_OBSERVATION_SIZE];
+        RLMotion31MapLqrAttitude(&s, roll, pitch, 0.2f, -0.3f, 0.4f);
+        assert(RLMotion31BuildObservation(&s, observation) == 0);
+        near(observation[0], 0.075f);
+        near(observation[1], 0.1f);
+        near(observation[2], -0.05f);
+        near(observation[3], -gravity_imu[0]);
+        near(observation[4], gravity_imu[2]);
+        near(observation[5], gravity_imu[1]);
+    }
+}
+
 int main(void)
 {
+    test_attitude_against_quaternion();
     RLMotion31Snapshot s = {0};
+    s.previous_target_valid = 1u;
     const float pi = 3.14159265358979323846f;
     const float degrees_to_radians = pi / 180.0f;
     float axis_observation[RL_MOTION31_OBSERVATION_SIZE];
@@ -161,12 +207,13 @@ int main(void)
         assert(RLMotion31ComputePdTorque(&s, pose_target, request, limited_pose) == 0);
         for (unsigned i = 0; i < 6; ++i) assert(fabsf(request[i]) < 0.0002f);
     }
-    /* An active angle just outside the branch remains out of range until
-       observation saturation; it must not become a different valid pose. */
+    /* An active angle outside the calibrated branch is INVALID, never clipped. */
     RLMotion31MapJointAngles(&s, hip_zero, active_zero + 2.61f,
                              hip_zero, active_zero - 2.61f, 0, 0, 0, 0);
     near(s.joint_position_rad[1], 2.61f);
     near(s.joint_position_rad[3], -2.61f);
+    assert(RLMotion31BuildObservation(&s, axis_observation) != 0);
+    s.joint_position_rad[1]=s.joint_position_rad[3]=0;
     /* Both motor axes have opposite signs for forward travel. The model
        wheel axes are backward-positive and are ordered physical right/left. */
     RLMotion31MapWheelMotorSpeeds(&s, -2.0f, 3.0f);
@@ -175,6 +222,7 @@ int main(void)
     assert(RLMotion31BuildObservation(&s, axis_observation) == 0);
     near(axis_observation[12], -0.15f);
     near(axis_observation[15], -0.10f);
+    s.gravity_model[0] = s.gravity_model[2] = 0.0f;
     s.gravity_model[1] = -1.0f;
     s.gyro_model_rad_s[0] = 4.0f;
     s.gyro_model_rad_s[1] = -8.0f;
@@ -203,7 +251,10 @@ int main(void)
     near(observation[7], -0.5f);
     near(observation[8], 1.0f);
     near(observation[9], -1.0f);
-    near(observation[10], 0.1f);
+    near(observation[10], 0.10f);
+    near(observation[11], s.joint_velocity_rad_s[1]*.05f);
+    near(observation[13], s.joint_velocity_rad_s[3]*.05f);
+    near(observation[14], s.joint_velocity_rad_s[4]*.05f);
     near(observation[15], -0.2f);
     near(observation[16], 0.2f);
     near(observation[17], 0.0f);
@@ -221,33 +272,21 @@ int main(void)
     near(observation[29], 0.0f);
     near(observation[30], 0.0f);
 
-    float motion_observation[RL_MOTION31_OBSERVATION_SIZE];
-    for (unsigned i = 0; i < RL_MOTION31_OBSERVATION_SIZE; ++i)
-        motion_observation[i] = observation[i];
-    s.recovery_mode = 1u;
-    assert(RLMotion31BuildObservation(&s, observation) == 0);
-    for (unsigned i = 0; i < RL_MOTION31_OBSERVATION_SIZE; ++i) {
-        if (i != 25u && i != 26u) near(observation[i], motion_observation[i]);
-    }
-    near(observation[25], 0.0f);
-    near(observation[26], 1.0f);
-    s.recovery_mode = 0u;
-
     const float action[RL_MOTION31_ACTION_SIZE] = {-1.0f, -0.5f, 0.25f, 0.5f, 1.0f, -0.25f};
     float target[RL_MOTION31_ACTION_SIZE];
-    assert(RLMotion31DecodeOutput(action, target) == 0);
-    near(target[0], -1.5f);
-    near(target[1], -0.75f);
-    near(target[2], 25.0f);
-    near(target[3], 0.75f);
-    near(target[4], 1.5f);
-    near(target[5], -25.0f);
+    assert(RLMotion31DecodeOutput(action, .34f, target) == 0);
+    near(target[0], -0.11784643339532f-.50f);
+    near(target[1], -0.15540548569121f-.25f);
+    near(target[2], 20.0f);
+    near(target[3], 0.11784643339532f+.25f);
+    near(target[4], -0.15540548569121f+.50f);
+    near(target[5], -20.0f);
 
     const float out_of_range[RL_MOTION31_ACTION_SIZE] = {2.0f, -2.0f, 2.0f, 0.0f, 0.0f, 0.0f};
-    assert(RLMotion31DecodeOutput(out_of_range, target) == 0);
-    near(target[0], 1.5f);
-    near(target[1], -1.5f);
-    near(target[2], 100.0f);
+    assert(RLMotion31DecodeOutput(out_of_range, .34f, target) == 0);
+    near(target[0], -0.11784643339532f+.50f);
+    near(target[1], -0.15540548569121f-.50f);
+    near(target[2], 80.0f);
 
     float hardware_joint_target[4];
     float motor_wheel_target[2];
@@ -304,14 +343,14 @@ int main(void)
     float requested[RL_MOTION31_ACTION_SIZE];
     float limited[RL_MOTION31_ACTION_SIZE];
     assert(RLMotion31ComputePdTorque(&s, zero_target, requested, limited) == 0);
-    near(requested[0], -6.02f);
-    near(requested[1], 12.04f);
-    near(requested[2], -10.0f);
-    near(requested[3], -18.06f);
-    near(requested[4], -24.08f);
-    near(requested[5], 20.0f);
-    near(limited[2], -5.5f);
-    near(limited[5], 5.5f);
+    near(requested[0], -4.02f);
+    near(requested[1], 8.04f);
+    near(requested[2], -2.0f);
+    near(requested[3], -12.06f);
+    near(requested[4], -16.08f);
+    near(requested[5], 4.0f);
+    near(limited[2], -2.0f);
+    near(limited[5], 4.0f);
 
     const float limits[4] = {3.1f, 2.6f, 3.1f, 2.6f};
     for (size_t joint = 0; joint < 4u; ++joint) {
@@ -319,9 +358,9 @@ int main(void)
             for (int step = -1; step <= 1; ++step) {
                 const float angle = (float)sign * (limits[joint] + (float)step * 0.01f);
                 s.joint_position_rad[joint] = angle;
-                assert(RLMotion31BuildObservation(&s, observation) == 0);
-                near(observation[6u + joint], (float)sign *
-                     (step > 0 ? limits[joint] : fabsf(angle)) / 1.5f);
+                const int status=RLMotion31BuildObservation(&s, observation);
+                if (step>0) assert(status!=0);
+                else {assert(status==0);near(observation[6u+joint],angle/1.5f);}
                 near(s.joint_position_rad[joint], angle);
             }
         }
@@ -330,9 +369,9 @@ int main(void)
 
     s.joint_velocity_rad_s[2] = NAN;
     assert(RLMotion31BuildObservation(&s, observation) != 0);
-    assert(RLMotion31DecodeOutput(NULL, target) != 0);
+    assert(RLMotion31DecodeOutput(NULL, .34f, target) != 0);
     const float bad_action[RL_MOTION31_ACTION_SIZE] = {0, 0, 0, 0, INFINITY, 0};
-    assert(RLMotion31DecodeOutput(bad_action, target) != 0);
+    assert(RLMotion31DecodeOutput(bad_action, .34f, target) != 0);
     puts("Motion31 observation and decode tests passed");
     return 0;
 }

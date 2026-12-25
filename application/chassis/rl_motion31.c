@@ -60,9 +60,12 @@ void RLMotion31MapLqrAttitude(RLMotion31Snapshot *s,
     /* LQR theta_b=pitch is nose-down positive, and phi=yaw is left-turn
        positive. These are +FLU Y and +FLU Z rotations, respectively. */
     const float gyro_flu[3] = {roll_rate_rad_s, pitch_rate_rad_s, yaw_rate_rad_s};
+    /* EKF ZYX angles are named Pitch (IMU X) and Roll (IMU Y).
+       The caller supplies the calibrated chassis pitch and roll in radians.
+       Preserve the EKF rotation order when projecting world down into FLU. */
     const float gravity_flu[3] = {
-        sinf(pitch_rad),
-        -sinf(roll_rad) * cosf(pitch_rad),
+        sinf(pitch_rad) * cosf(roll_rad),
+        -sinf(roll_rad),
         -cosf(roll_rad) * cosf(pitch_rad)};
     RLMotion31MapBodyImu(s, gyro_flu, gravity_flu);
 }
@@ -74,6 +77,17 @@ void RLMotion31MapJointAngles(RLMotion31Snapshot *s,
                               float left_hip_rate_rad_s, float left_active_rate_rad_s)
 {
     if (s == NULL) return;
+    /* This driver supplies bounded single-turn encoder angles plus fixed offsets.
+       Allow the existing calibrated turn-offset tests, reject gross corrupted
+       numbers before remainderf can turn them into a plausible small angle. */
+    const float source[4]={right_hip_from_back_rad,right_active_from_back_rad,
+                           left_hip_from_back_rad,left_active_from_back_rad};
+    for (unsigned i=0;i<4u;++i) {
+        if (!isfinite(source[i]) || fabsf(source[i])>32.0f*RL_MOTION31_PI) {
+            for (unsigned j=0;j<4u;++j)s->joint_position_rad[j]=NAN;
+            return;
+        }
+    }
     /* Physical L/R are viewed from behind. The model's left channels 0/1
        are on the physical right; its right channels 3/4 are on the left.
        All measured angles start at backward horizontal and increase CCW
@@ -105,33 +119,16 @@ void RLMotion31MapWheelMotorSpeeds(RLMotion31Snapshot *s,
 int RLMotion31BuildObservation(const RLMotion31Snapshot *s,
                                float o[RL_MOTION31_OBSERVATION_SIZE])
 {
-    if (s == NULL || o == NULL ||
-        !finite_array(s->gyro_model_rad_s, 3u) ||
-        !finite_array(s->gravity_model, 3u) ||
-        !finite_array(s->joint_position_rad, 4u) ||
-        !finite_array(s->joint_velocity_rad_s, 6u) ||
-        !finite_array(s->previous_target, 6u) ||
-        !isfinite(s->command_vx_m_s) || !isfinite(s->command_yaw_rad_s) ||
-        !isfinite(s->command_height_m)) {
-        return -1;
-    }
+    if (o == NULL || RLMotion31ValidateSnapshot(s) != 0) return -1;
     o[0] = 0.25f * s->gyro_model_rad_s[0];
     o[1] = 0.25f * s->gyro_model_rad_s[1];
     o[2] = 0.25f * s->gyro_model_rad_s[2];
     o[3] = s->gravity_model[0];
     o[4] = s->gravity_model[1];
     o[5] = s->gravity_model[2];
-    o[6] = fminf(fmaxf(s->joint_position_rad[0], -RL_MOTION31_HIP_INPUT_LIMIT_RAD),
-                 RL_MOTION31_HIP_INPUT_LIMIT_RAD) / 1.5f;
-    o[7] = fminf(fmaxf(s->joint_position_rad[1], -RL_MOTION31_ACTIVE_INPUT_LIMIT_RAD),
-                 RL_MOTION31_ACTIVE_INPUT_LIMIT_RAD) / 1.5f;
-    o[8] = fminf(fmaxf(s->joint_position_rad[2], -RL_MOTION31_HIP_INPUT_LIMIT_RAD),
-                 RL_MOTION31_HIP_INPUT_LIMIT_RAD) / 1.5f;
-    o[9] = fminf(fmaxf(s->joint_position_rad[3], -RL_MOTION31_ACTIVE_INPUT_LIMIT_RAD),
-                 RL_MOTION31_ACTIVE_INPUT_LIMIT_RAD) / 1.5f;
-    for (size_t i = 0; i < 6u; ++i) {
-        o[10u + i] = 0.05f * s->joint_velocity_rad_s[i];
-    }
+    for (size_t i = 0; i < 4u; ++i) o[6u+i] = s->joint_position_rad[i] / 1.5f;
+    for (size_t i = 0; i < 6u; ++i) o[10u+i] = 0.05f * s->joint_velocity_rad_s[i];
+
     o[16] = s->previous_target[0] / 1.5f;
     o[17] = s->previous_target[1] / 1.5f;
     o[18] = s->previous_target[3] / 1.5f;
@@ -141,25 +138,94 @@ int RLMotion31BuildObservation(const RLMotion31Snapshot *s,
     o[22] = s->command_vx_m_s / 4.0f;
     o[23] = s->command_yaw_rad_s / 4.0f;
     o[24] = s->command_height_m / 0.5f;
-    o[25] = s->recovery_mode ? 0.0f : 1.0f; /* Motion */
-    o[26] = s->recovery_mode ? 1.0f : 0.0f; /* Recovery */
-    o[27] = 0.0f; /* Jump */
-    o[28] = 1.0f; /* Jump NONE */
-    o[29] = 0.0f; /* Jump SMALL */
-    o[30] = 0.0f; /* Jump BIG */
+    o[25] = 1.0f; o[26] = 0.0f; o[27] = 0.0f;
+    o[28] = 1.0f; o[29] = 0.0f; o[30] = 0.0f;
     return finite_array(o, RL_MOTION31_OBSERVATION_SIZE) ? 0 : -1;
 }
 
+int RLMotion31ValidateSnapshot(const RLMotion31Snapshot *s)
+{
+    if (s == NULL || !s->previous_target_valid ||
+        !finite_array(s->gyro_model_rad_s, 3u) ||
+        !finite_array(s->gravity_model, 3u) ||
+        !finite_array(s->joint_position_rad, 4u) ||
+        !finite_array(s->joint_velocity_rad_s, 6u) ||
+        !finite_array(s->previous_target, 6u) ||
+        !isfinite(s->command_vx_m_s) || !isfinite(s->command_yaw_rad_s) ||
+        !isfinite(s->command_height_m) ||
+        s->command_height_m < RL_MOTION31_HEIGHT_MIN_M-1e-7f ||
+        s->command_height_m > RL_MOTION31_HEIGHT_MAX_M+1e-7f) {
+        return -1;
+    }
+    for (size_t i = 0; i < 4u; ++i) {
+        const float limit = (i == 0u || i == 2u) ?
+            RL_MOTION31_HIP_INPUT_LIMIT_RAD : RL_MOTION31_ACTIVE_INPUT_LIMIT_RAD;
+        if (fabsf(s->joint_position_rad[i]) > limit) return -1;
+    }
+    /* Serialization/corruption guards, not motor capability or action clipping.
+       These deliberately wide values reject huge finite garbage without claiming
+       an identified gyro/motor operating envelope. */
+    for (unsigned i=0;i<3u;++i) if(fabsf(s->gyro_model_rad_s[i])>10000.0f)return -1;
+    for (unsigned i=0;i<6u;++i)
+        if(fabsf(s->joint_velocity_rad_s[i])>1000000.0f ||
+           fabsf(s->previous_target[i])>1000000.0f)return -1;
+    const float norm2 = s->gravity_model[0]*s->gravity_model[0] +
+                        s->gravity_model[1]*s->gravity_model[1] +
+                        s->gravity_model[2]*s->gravity_model[2];
+    /* Numerical unit-vector tolerance, not an accelerometer magnitude filter. */
+    return fabsf(norm2-1.0f) <= 0.02f ? 0 : -1;
+}
+
+/* Frozen Motion050/u2200 center: same geometry, linear support offsets.
+   Source: .Doc/models/motion050_multiteacher_actor/manifest.json.
+   Keep this output reference separate from encoder zeros and input scaling. */
+int RLMotion31SupportCenter(double h,double out[4])
+{
+    static const double heights[11]={.20,.22,.24,.26,.28,.30,.32,.34,.36,.38,.40};
+    static const double offsets[11][2]={
+        {-0.020571343873936665, -0.057027571198840943},
+        {-0.11081284820703796, -0.15554401071785151},
+        {-0.34915641871767222, -0.37790762516905463},
+        {-0.34894882981782099, -0.37771180030381957},
+        {-0.34882198437598766, -0.37759639082806856},
+        {-0.34875525220003523, -0.37754057053821566},
+        {-0.3435389986364944, -0.37281356662054022},
+        {-0.33102941786467321, -0.36850653305619374},
+        {-0.37905064299573055, -0.39215221332629202},
+        {-0.34675779117536332, -0.34899861273727373},
+        {-0.4210038034297835, -0.44345572574961423}
+    };
+    if(out==NULL || !isfinite(h) || h<.20-1e-7 || h>.40+1e-7) return -1;
+    unsigned i=1u;
+    while(i<10u && h>=heights[i]) ++i;
+    const double ratio=(h-heights[i-1u])/(heights[i]-heights[i-1u]);
+    const double bh=offsets[i-1u][0]+ratio*(offsets[i][0]-offsets[i-1u][0]);
+    const double ba=offsets[i-1u][1]+ratio*(offsets[i][1]-offsets[i-1u][1]);
+    const double L=h+.000024-.060;
+    const double beta=acos((L*L+.21*.21-.25*.25)/(2*L*.21));
+    const double hip=beta-47.1033888*(3.14159265358979323846/180.)+bh;
+    const double active=beta-47.1080837*(3.14159265358979323846/180.)+ba;
+    out[0]=hip;out[1]=active;out[2]=-hip;out[3]=active;
+    return 0;
+}
+
 int RLMotion31DecodeOutput(const float action[RL_MOTION31_ACTION_SIZE],
+                           float command_height_m,
                            float target[RL_MOTION31_ACTION_SIZE])
 {
     if (action == NULL || target == NULL ||
         !finite_array(action, RL_MOTION31_ACTION_SIZE)) {
         return -1;
     }
+    double legs[4];
+    if (RLMotion31SupportCenter(command_height_m, legs) != 0) return -1;
+    const float center[6] = {(float)legs[0], (float)legs[1], 0.0f,
+                             (float)legs[2], (float)legs[3], 0.0f};
     for (size_t i = 0; i < RL_MOTION31_ACTION_SIZE; ++i) {
         float clipped = fminf(fmaxf(action[i], -1.0f), 1.0f);
-        target[i] = (i == 2u || i == 5u) ? 100.0f * clipped : 1.5f * clipped;
+        const float scale = (i == 2u || i == 5u) ?
+            RL_MOTION31_WHEEL_ACTION_SCALE_RAD_S : RL_MOTION31_LEG_ACTION_SCALE_RAD;
+        target[i] = center[i] + scale * clipped;
     }
     return finite_array(target, RL_MOTION31_ACTION_SIZE) ? 0 : -1;
 }
@@ -195,14 +261,14 @@ int RLMotion31ComputePdTorque(const RLMotion31Snapshot *s,
     }
     for (size_t i = 0; i < RL_MOTION31_ACTION_SIZE; ++i) {
         if (i == 2u || i == 5u) {
-            requested[i] = target[i] - s->joint_velocity_rad_s[i];
+            requested[i] = 0.2f * (target[i] - s->joint_velocity_rad_s[i]);
         } else {
             const size_t joint_index = (i < 2u) ? i : i - 1u;
-            requested[i] = 60.0f * (target[i] - s->joint_position_rad[joint_index])
+            requested[i] = 40.0f * (target[i] - s->joint_position_rad[joint_index])
                            - 2.0f * s->joint_velocity_rad_s[i];
         }
         if (!isfinite(requested[i])) return -1;
-        const float limit = (i == 2u || i == 5u) ? 5.5f : 40.0f;
+        const float limit = (i == 2u || i == 5u) ? RL_MOTION31_WHEEL_TORQUE_LIMIT_NM : 40.0f;
         limited[i] = fminf(fmaxf(requested[i], -limit), limit);
     }
     return finite_array(limited, RL_MOTION31_ACTION_SIZE) ? 0 : -1;
@@ -241,7 +307,7 @@ int RLMotion31BuildPreview(const RLMotion31Snapshot *sample,
 {
     if (preview == NULL ||
         RLMotion31BuildObservation(sample, preview->observation) != 0 ||
-        RLMotion31DecodeOutput(action, preview->target) != 0 ||
+        RLMotion31DecodeOutput(action, sample->command_height_m, preview->target) != 0 ||
         RLMotion31MapPolicyTargets(preview->target, preview->hardware_joint_target_rad,
                                    preview->motor_wheel_target_rad_s) != 0) {
         return -1;

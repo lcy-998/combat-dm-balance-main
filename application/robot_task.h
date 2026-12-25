@@ -34,7 +34,6 @@ void StartMOTORTASK(void const *argument);
 void StartDAEMONTASK(void const *argument);
 void StartROBOTTASK(void const *argument);
 void StartUITASK(void const *argument);
-void StartRLShadowTask(void const *argument);
 
 /**
  * @brief 初始化机器人任务,所有持续运行的任务都在这里初始化
@@ -127,6 +126,7 @@ __attribute__((noreturn)) void StartROBOTTASK(void const *argument)
     static float robot_start;
     LOGINFO("[freeRTOS] ROBOT core Task Start");
     // 200Hz-500Hz,若有额外的控制任务如平衡步兵可能需要提升至1kHz
+    TickType_t wake=xTaskGetTickCount();
     for (;;)
     {
         robot_start = DWT_GetTimeline_ms();
@@ -134,7 +134,7 @@ __attribute__((noreturn)) void StartROBOTTASK(void const *argument)
         robot_dt = DWT_GetTimeline_ms() - robot_start;
         if (robot_dt > 5)
             LOGERROR("[freeRTOS] ROBOT core Task is being DELAY! dt = [%f]", &robot_dt);
-        osDelay(5);
+        vTaskDelayUntil(&wake,pdMS_TO_TICKS(5u));
     }
 }
 

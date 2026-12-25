@@ -1,0 +1,117 @@
+{
+  "version": "motion050_firmware_weight_delivery_v3",
+  "base_commit": "f0a793429220177bf1ddf12119914155420c6c4f",
+  "actor_sha256": "c2080c0ee9cbafd00bad893ba3e7366c4a3b09a8f6549db1e46e85f9006a80a8",
+  "source_checkpoint_sha256": "7fd4d391803638279840ee2fd614c234e45977913eae804419c93844f9173687",
+  "inference_contract_sha256": "ceca00e31d1bee776a10fe51e66f042986356970010baa248be64e20a2e3ebf7",
+  "capability": "DEVELOPMENT_CANDIDATE_NOT_INDEPENDENTLY_ACCEPTED",
+  "development": {
+    "comparison": {
+      "path": "/home/kellen/wheel_leg_training_data/motion050_teacher_replication_v4/iteration/comparisons/block_006_offline_best.json",
+      "sha256": "0e36ff330493cba71e7dc76aa1979e8b589bbdb6b6bdf7421b8bfe8e88e00f03"
+    },
+    "conditions": 111,
+    "development_seed": 6143001,
+    "teacher_qualified": 98,
+    "task_passes_teacher_qualified": 97,
+    "retention_passes_teacher_qualified": 96,
+    "source_gap_conditions": 13,
+    "scored_dual_support_min_fraction": 0.647,
+    "full_episode_dual_support_min_fraction": 0.66392,
+    "independent_final": "NOT_RUN"
+  },
+  "independent_final": "NOT_RUN",
+  "production_diff": {
+    "parent_commit": "f0a793429220177bf1ddf12119914155420c6c4f",
+    "changed_files": [
+      "X-CUBE-AI/App/tjb_network_data_params.c"
+    ],
+    "weight_template_outside_array_unchanged": true,
+    "runtime_source_sha256": {
+      "X-CUBE-AI/App/tjb_network_data_params.c": "dc207cbd1f360b222f39f9361916e11f33eb3830631cd2292d3d6487e3a75940"
+    },
+    "decoder_input_center_PD_compensation_limits_and_timing": "identical to parent050"
+  },
+  "host_C_tests": {
+    "groups_passed": 8,
+    "log": "/home/kellen/wheel_leg_training_data/motion050_firmware_v4b6_7fd4d391_20261118/host_tests.log"
+  },
+  "python_tools": {
+    "tests_run": 14,
+    "passed": 12,
+    "skipped": 2,
+    "skip_reason": "unavailable legacy 25D ONNX",
+    "log": "/home/kellen/wheel_leg_training_data/motion050_firmware_v4b6_7fd4d391_20261118/tools_tests.log"
+  },
+  "golden": {
+    "log": "/home/kellen/wheel_leg_training_data/motion050_firmware_v4b6_7fd4d391_20261118/golden_120.log",
+    "committed_real_states": 30,
+    "full_real_states_checked": 120,
+    "mean_max_abs_error": 4.84287739e-07,
+    "decoder_max_abs_error": 0.0,
+    "PD_max_abs_error_Nm": 0.0,
+    "limited_max_abs_error_Nm": 0.0,
+    "encoder_max_abs_error": 0.0,
+    "center_height_samples": 401,
+    "PT_ONNX_shared_C_errors": {
+      "ONNX": 4.246830940246582e-07,
+      "C_blob": 4.842877388000488e-07,
+      "decode": 1.1920928955078125e-07,
+      "PD": 5.7220458984375e-06,
+      "limited_PD": 5.7220458984375e-06,
+      "encode": 2.384185791015625e-07,
+      "header": 0.0
+    },
+    "recorded_mean_max_abs_error": 0.0
+  },
+  "ARM_build": {
+    "status": "PASS",
+    "compiler": "arm-none-eabi-gcc (xPack GNU Arm Embedded GCC x86_64) 14.2.1 20241119",
+    "arm_target": "STM32H723 Cortex-M7",
+    "log": "/home/kellen/wheel_leg_training_data/motion050_firmware_v4b6_7fd4d391_20261118/build_linux.log",
+    "source_sha256": "dc207cbd1f360b222f39f9361916e11f33eb3830631cd2292d3d6487e3a75940",
+    "memory": {
+      "DTCMRAM": {
+        "used_bytes": 129536,
+        "capacity_bytes": 131072
+      },
+      "FLASH": {
+        "used_bytes": 434716,
+        "capacity_bytes": 1048576
+      }
+    },
+    "arm_weight_address": "0x80372c0",
+    "weight_count_fp32": 49734,
+    "weight_blob_sha256": "1323465958cf3622a2a26c8d7d5f0cd5f56ef7cad4bf7d12e86e8ba73073b5e4",
+    "ELF_BIN_HEX_weight_match": true,
+    "BIN_changed_only_motion_weight_range": true,
+    "BIN_base_sha256": "7590b85544dc07b611a91501640ffe365f62c62e132d2554df96ca5f77a8acad",
+    "firmware_flash": "NOT_RUN",
+    "board_timing": "NOT_RUN"
+  },
+  "firmware": {
+    "elf": {
+      "path": "/home/kellen/wheel_leg_training_data/motion050_firmware_v4b6_7fd4d391_20261118/firmware/motion050_v4b6_7fd4d391.elf",
+      "bytes": 2054036,
+      "sha256": "b01e1c12fe3fcba6746a964fdfe6b65a913ca3f92b42c078cddeff53dbee398c"
+    },
+    "hex": {
+      "path": "/home/kellen/wheel_leg_training_data/motion050_firmware_v4b6_7fd4d391_20261118/firmware/motion050_v4b6_7fd4d391.hex",
+      "bytes": 1222768,
+      "sha256": "36a4d3d412df398a9076b7da575f44b54275f446cb59af462b69f1a7113a5bf3"
+    },
+    "bin": {
+      "path": "/home/kellen/wheel_leg_training_data/motion050_firmware_v4b6_7fd4d391_20261118/firmware/motion050_v4b6_7fd4d391.bin",
+      "bytes": 434716,
+      "sha256": "09bf651c386e55657b8b117e149ea7fc599827324e4cd2162a2d09cd46c48cea"
+    },
+    "map": {
+      "path": "/home/kellen/wheel_leg_training_data/motion050_firmware_v4b6_7fd4d391_20261118/firmware/motion050_v4b6_7fd4d391.map",
+      "bytes": 1416568,
+      "sha256": "9a620588e4a412e2a214c1ab237421c9bf9f4ac73ed3a2e211af502bfe648425"
+    }
+  },
+  "board_inference_timing": "NOT_RUN",
+  "hardware_closed_loop": "NOT_RUN",
+  "flashed": "NOT_RUN"
+}

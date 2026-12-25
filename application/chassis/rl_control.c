@@ -1,4 +1,6 @@
 #include "rl_control.h"
+#include "rl_stair.h"
+#include "rl_recover.h"
 
 #include <math.h>
 #include <string.h>
@@ -10,51 +12,240 @@ static float clampf(float value, float lower, float upper)
     return fminf(fmaxf(value, lower), upper);
 }
 
-static int command_usable(const RLShadowCommand *command, uint32_t now_tick)
+float RLControlCommandHeight(const RLControlState *state)
 {
-    if (command == NULL || !command->valid || command->snapshot_sequence == 0u ||
+    return state!=NULL && state->height.initialized ? state->height.command_m : RL_MOTION31_HEIGHT_M;
+}
+
+static int command_usable(const RLShadowCommand *command, uint32_t now_tick, uint8_t actor)
+{
+    if (command == NULL || !command->valid || command->actor != actor ||
+        command->snapshot_sequence == 0u ||
         (uint32_t)(now_tick - command->output_tick_ms) > RL_CONTROL_COMMAND_MAX_AGE_MS ||
         (uint32_t)(now_tick - command->snapshot_tick_ms) > RL_CONTROL_COMMAND_MAX_AGE_MS) {
         return 0;
     }
     for (unsigned i = 0; i < RL_MOTION31_ACTION_SIZE; ++i) {
-        if (!isfinite(command->action[i]) || !isfinite(command->preview.target[i])) return 0;
+        if (!isfinite(command->action[i]) || fabsf(command->action[i]) > 1.00001f ||
+            !isfinite(command->preview.target[i])) return 0;
     }
-    for (unsigned i = 0; i < 4u; ++i) {
-        if (!isfinite(command->preview.hardware_joint_target_rad[i]) ||
-            !isfinite(command->leg_torque_motor_nm[i])) return 0;
+    for (unsigned i = 0; i < RL_MOTION31_OBSERVATION_SIZE; ++i) {
+        if (!isfinite(command->preview.observation[i])) return 0;
     }
-    for (unsigned i = 0; i < 2u; ++i) {
-        if (!isfinite(command->wheel_forward_torque_nm[i])) return 0;
+    if (actor == RL_ACTOR_RECOVER) {
+        float decoded[6];
+        if (RLRecoverDecode(command->action, decoded) != 0) return 0;
+        for (unsigned i=0;i<6u;++i)
+            if (fabsf(decoded[i]-command->preview.target[i]) > .0001f) return 0;
+        return command->preview.observation[25]==0.f && command->preview.observation[26]==1.f;
+    }
+    if (actor == RL_ACTOR_STAIR) {
+        /* The generated Stair Actor already decoded its six physical targets.
+           This boundary checks identity/envelope and never decodes them again. */
+        const float context[9] = {0, 0, RL_STAIR_GOAL_M/.5f, 0, 1, 0, 1, 0, 0};
+        for (unsigned i=0; i<9; ++i)
+            if (command->preview.observation[22+i] != context[i]) return 0;
+        for (unsigned i=0; i<6; ++i)
+            if (fabsf(command->preview.target[i]) > ((i==2u || i==5u)?100.0f:1.5f)+1e-6f)
+                return 0;
+        return 1;
+    }
+    if (actor == RL_ACTOR_JUMP) {
+        if (command->preview.observation[22] < 0.0f ||
+            command->preview.observation[22] > 0.5f ||
+            command->preview.observation[23] != 0.0f ||
+            fabsf(command->preview.observation[24] - 0.68f) > 1e-6f) return 0;
+        for (unsigned i=0; i<6; ++i)
+            if (fabsf(command->preview.target[i]) > ((i==2u || i==5u)?80.0f:1.5f)+1e-6f)
+                return 0;
+        return 1;
+    }
+    /* Decode using this packet's original Actor input height, not the newer
+       live height. Transport legitimately overlaps a changed height command;
+       already computed absolute targets must never be recentered in flight. */
+    float decoded[6];
+    if (RLMotion31DecodeOutput(command->action,
+            command->preview.observation[24] * 0.5f, decoded) != 0) return 0;
+    for (unsigned i = 0; i < 6u; ++i) {
+        if (fabsf(decoded[i] - command->preview.target[i]) > 0.0001f) return 0;
     }
     return 1;
 }
 
-RLControlDecision RLControlStep(RLControlState *state, uint32_t now_tick,
-                                int enabled,
+int RLControlSelectActor(RLControlState *state, uint8_t actor)
+{
+    if (state->requested_actor == actor) return 0;
+    state->requested_actor = actor;
+    ++state->epoch;
+    return 1;
+}
+
+float RLControlLegRampStep(RLControlState *state, uint32_t now_tick,
+                           int normal_lqr, float current_target_m)
+{
+    if (state == NULL || !isfinite(current_target_m)) return current_target_m;
+    if (!normal_lqr) {
+        state->ramp_started = state->ramp_completed = 0u;
+        return current_target_m;
+    }
+    if (!state->ramp_started) {
+        state->ramp_started = 1u;
+        state->ramp_start_tick = now_tick;
+        state->ramp_start_length_m = current_target_m;
+    }
+    const uint32_t elapsed = now_tick - state->ramp_start_tick;
+    if (state->ramp_completed || elapsed >= RL_CONTROL_LEG_RAMP_MS) {
+        state->ramp_completed = 1u;
+        return RL_CONTROL_LEG_TARGET_M;
+    }
+    return state->ramp_start_length_m + (RL_CONTROL_LEG_TARGET_M -
+           state->ramp_start_length_m) * ((float)elapsed / RL_CONTROL_LEG_RAMP_MS);
+}
+
+RLControlDecision RLControlStep(RLControlState *state,
+                                uint32_t now_tick, int normal_lqr,
                                 const RLShadowCommand *command)
 {
     RLControlDecision decision = {0};
     if (state == NULL) return decision;
-    const uint8_t was_active = state->active;
-    if (!enabled) {
-        memset(state, 0, sizeof(*state));
-        decision.exited = was_active;
+    if (!normal_lqr) {
+        decision.exited = state->active;
+        const uint32_t next = state->epoch + (state->timing || state->active || state->fault ? 1u : 0u);
+        const uint8_t fault=state->fault;
+        memset(state, 0, sizeof(*state)); state->epoch = next;state->fault=fault;
         return decision;
     }
-    if (!state->enabled) {
-        state->enabled = 1u;
-        state->recovering = 1u;
-        state->enable_tick = now_tick;
+    if (state->fault || !state->ramp_completed) return decision;
+    if (!state->timing) {
+        state->timing = 1u; state->epoch++;
+        state->wait_start_tick = now_tick;
+        return decision;
     }
-    /* Reject pre-enable outputs, including outputs from the same scheduler tick. */
-    state->active = command_usable(command, now_tick) &&
-        (int32_t)(command->snapshot_tick_ms - state->enable_tick) > 0 &&
-        command->recovery_mode == state->recovering;
-    decision.active = state->active;
-    decision.exited = was_active && !state->active;
-    decision.recovering = state->recovering;
+    /* Readiness remains latched until mode exit/reset, even after clock wrap. */
+    if (!state->ready)
+        state->ready = ((uint32_t)(now_tick-state->wait_start_tick) >= RL_CONTROL_INFERENCE_DELAY_MS);
+    /* This is eligibility only; RLControlExecute commits actual ownership. */
+    decision.active = state->ready && command != NULL && command->control_epoch == state->epoch &&
+        command_usable(command, now_tick, state->requested_actor);
     return decision;
+}
+
+void RLControlReset(RLControlState *state)
+{
+    if(state==NULL)return;
+    const uint32_t epoch=state->epoch+1u;
+    memset(state,0,sizeof(*state));state->epoch=epoch;
+}
+
+void RLControlFillPrevious(const RLControlState *state, RLShadowSnapshot *s)
+{
+    if (state == NULL || s == NULL) return;
+    s->control_epoch = state->epoch;
+    s->controller_owner = RLControlOwner(state);
+    s->requested_actor = state->requested_actor;
+    s->adopted_sequence = state->active ? state->adopted_sequence : 0u;
+    s->adopted_tick_ms = state->active ? state->adopted_tick_ms : 0u;
+    s->previous_source = state->active ? RL_PREVIOUS_ADOPTED : RL_PREVIOUS_INIT_PROXY;
+    if (state->active) {
+        memcpy(s->motion.previous_target, state->adopted_target, sizeof(state->adopted_target));
+    } else {
+        /* Declared takeover proxy v1. Does not claim LQR executed these targets. */
+        const unsigned legs[4] = {0u,1u,3u,4u};
+        for (unsigned i=0;i<4u;++i) s->motion.previous_target[legs[i]] = s->motion.joint_position_rad[i];
+        s->motion.previous_target[2] = s->motion.joint_velocity_rad_s[2];
+        s->motion.previous_target[5] = s->motion.joint_velocity_rad_s[5];
+    }
+    s->motion.previous_target_valid = 1u;
+}
+
+static int execution_fault(RLControlState *state, RLControlFrame *out, unsigned reason)
+{
+    state->fault = (uint8_t)reason;
+    state->active = 0u; state->ready = 0u; state->epoch++;
+    out->owner = RL_OWNER_INHIBITED; out->fault = reason; out->control_epoch = state->epoch;
+    return -1;
+}
+
+int RLControlFeedbackFresh(const RLShadowSnapshot *s,uint32_t now)
+{
+    if (s==NULL || (uint32_t)(now-s->tick_ms)>RL_CONTROL_COMMAND_MAX_AGE_MS ||
+        s->feedback_valid_mask!=0x3fu || s->imu_update_sequence==0u) return 0;
+    return 1;
+}
+
+int RLControlSetCommandHeight(RLControlState *state,float command_height_m)
+{
+    if(state==NULL || !isfinite(command_height_m) ||
+       command_height_m<RL_MOTION31_HEIGHT_MIN_M-1e-7f ||
+       command_height_m>RL_MOTION31_HEIGHT_MAX_M+1e-7f) return -1;
+    state->height.initialized=1;state->height.command_m=command_height_m;
+    return 0;
+}
+
+int RLControlExecute(RLControlState *state,
+                     uint32_t now_ms, int normal_lqr,
+                     const RLShadowSnapshot *current, const RLShadowCommand *command,
+                     RLControlFrame *frame)
+{
+    if (state == NULL || frame == NULL) return -1;
+    memset(frame,0,sizeof(*frame)); frame->tick_ms=now_ms;
+    const RLControlDecision eligible=RLControlStep(state,now_ms,normal_lqr,command);
+    frame->control_epoch=state->epoch;frame->fault=state->fault;
+    if (!normal_lqr || !state->ready || state->fault) return 1;
+    if (!RLControlFeedbackFresh(current,now_ms) ||
+        (state->requested_actor != RL_ACTOR_RECOVER && RLMotion31ValidateSnapshot(&current->motion)!=0))
+        return execution_fault(state,frame,RL_FAULT_INPUT);
+    RLControlState pending=*state;
+    int new_target=0;
+    if (eligible.active && (!state->active ||
+        (int32_t)(command->snapshot_sequence-state->adopted_sequence)>0)) {
+        const int causal = state->active ?
+            (command->previous_source==RL_PREVIOUS_ADOPTED && command->previous_sequence==state->adopted_sequence) :
+            (command->previous_source==RL_PREVIOUS_INIT_PROXY && command->previous_sequence==0u);
+        if (causal) {
+            if (state->active && state->actor != command->actor) {
+                memcpy(pending.blend_origin, state->adopted_target, sizeof(pending.blend_origin));
+                pending.blend_remaining = RL_STAIR_BLEND_PACKETS;
+            }
+            pending.actor = command->actor;
+            if (pending.blend_remaining) {
+                const float fraction = (float)(RL_STAIR_BLEND_PACKETS - --pending.blend_remaining)
+                                     / RL_STAIR_BLEND_PACKETS;
+                for (unsigned i=0; i<6; ++i) {
+                    const float origin = pending.blend_origin[i];
+                    pending.adopted_target[i] = pending.blend_remaining
+                        ? origin + fraction * (command->preview.target[i] - origin)
+                        : command->preview.target[i];
+                }
+            } else {
+                memcpy(pending.adopted_target,command->preview.target,sizeof(pending.adopted_target));
+            }
+            pending.adopted_sequence=command->snapshot_sequence;
+            pending.adopted_tick_ms=now_ms;new_target=1;
+            pending.adopted_height_m=command->preview.observation[24]*.5f;
+        }
+    }
+    if (!state->active && !new_target) return 1; /* keep LQR until the first valid policy command */
+    if (!new_target && (uint32_t)(now_ms-state->adopted_tick_ms)>RL_CONTROL_COMMAND_MAX_AGE_MS)
+        return execution_fault(state,frame,RL_FAULT_COMMAND);
+    float motor[4],wheel[2];
+    if ((pending.actor==RL_ACTOR_RECOVER ?
+         RLRecoverPd(&current->motion,pending.adopted_target,frame->tau_pd_nm,frame->tau_limited_nm) :
+         RLMotion31ComputePdTorque(&current->motion,pending.adopted_target,frame->tau_pd_nm,frame->tau_limited_nm))!=0 ||
+        RLMotion31MapPolicyLegTorqueToMotorOrder(frame->tau_limited_nm,motor)!=0 ||
+        RLMotion31MapPolicyWheelTorqueToForwardOrder(frame->tau_limited_nm,wheel)!=0)
+        return execution_fault(state,frame,RL_FAULT_PD);
+    const float zero[4]={0};
+    if (RLControlCompensateSpring(zero,current->leg_length_m,current->leg_spread_rad,frame->spring_motor_nm)!=0 ||
+        RLControlCompensateSpring(motor,current->leg_length_m,current->leg_spread_rad,frame->final_motor_nm)!=0)
+        return execution_fault(state,frame,RL_FAULT_COMPENSATION);
+    frame->wheel_current_raw[0]=clampf(-wheel[0]*RL_MOTION31_WHEEL_CURRENT_PER_NM,-RL_CONTROL_WHEEL_RAW_LIMIT,RL_CONTROL_WHEEL_RAW_LIMIT);
+    frame->wheel_current_raw[1]=clampf( wheel[1]*RL_MOTION31_WHEEL_CURRENT_PER_NM,-RL_CONTROL_WHEEL_RAW_LIMIT,RL_CONTROL_WHEEL_RAW_LIMIT);
+    pending.active=1u; *state=pending;
+    frame->owner=RLControlOwner(state); frame->adopted_sequence=state->adopted_sequence;
+    frame->adopted_tick_ms=state->adopted_tick_ms;frame->snapshot_sequence=current->sequence;
+    memcpy(frame->adopted_target,state->adopted_target,sizeof(state->adopted_target));
+    return 0;
 }
 
 int RLControlCompensateSpring(const float policy_torque_nm[4],
@@ -71,7 +262,6 @@ int RLControlCompensateSpring(const float policy_torque_nm[4],
     for (unsigned i = 0; i < 2u; ++i) {
         if (!isfinite(leg_length_m[i]) || leg_length_m[i] <= 0.0f ||
             !isfinite(leg_spread_rad[i])) return -1;
-        /* Original measured leg-length fit and compensation direction. */
         spring[i] = clampf((-83.121f * leg_length_m[i] + 40.242f) * 0.8f,
                             16.5f, 27.0f) * sinf(leg_spread_rad[i]);
     }
@@ -108,8 +298,8 @@ int RLControlMapOutput(const RLMotion31Preview *preview,
             !isfinite(wheel_forward_torque_nm[i])) return -1;
     }
     wheel_current[0] = clampf(-wheel_forward_torque_nm[0] * RL_MOTION31_WHEEL_CURRENT_PER_NM,
-                              -8192.0f, 8192.0f);
+                              -RL_CONTROL_WHEEL_RAW_LIMIT, RL_CONTROL_WHEEL_RAW_LIMIT);
     wheel_current[1] = clampf(wheel_forward_torque_nm[1] * RL_MOTION31_WHEEL_CURRENT_PER_NM,
-                              -8192.0f, 8192.0f);
+                              -RL_CONTROL_WHEEL_RAW_LIMIT, RL_CONTROL_WHEEL_RAW_LIMIT);
     return 0;
 }

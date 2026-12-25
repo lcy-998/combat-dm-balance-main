@@ -1,0 +1,175 @@
+{
+  "version": "motion050_multiteacher_firmware_v3",
+  "base_branch": "feature/rl-motion31-supported015",
+  "base_commit": "7f89e6d50e5060c23fc03fd78e9211dcd1c8823b",
+  "branch": "feature/rl-motion31-supported050-multiteacher",
+  "actor": {
+    "path": "/home/kellen/wheel_leg_training_data/motion050_firmware_v4b6_7fd4d391_20261118/package/actor.pt",
+    "sha256": "c2080c0ee9cbafd00bad893ba3e7366c4a3b09a8f6549db1e46e85f9006a80a8"
+  },
+  "source_onnx": {
+    "path": "/home/kellen/wheel_leg_training_data/motion050_firmware_v4b6_7fd4d391_20261118/review/actor_single.onnx",
+    "sha256": "0ba39d906c5130f512b30d1dffcba641c1ccdc4aaf5419323cd56a0ddc5ed0d6"
+  },
+  "network": {
+    "dimensions": [
+      31,
+      256,
+      128,
+      64,
+      6
+    ],
+    "hidden_activation": "ELU(alpha=1)",
+    "output_activation": "Tanh",
+    "parameters": 49734,
+    "weight_bytes": 198936
+  },
+  "firmware_weights": {
+    "path": "X-CUBE-AI/App/tjb_network_data_params.c",
+    "blob_sha256": "1323465958cf3622a2a26c8d7d5f0cd5f56ef7cad4bf7d12e86e8ba73073b5e4"
+  },
+  "output_contract": {
+    "version": "motion_multiheight020_support_center_050_80_v1",
+    "leg_halfwidth_rad": 0.5,
+    "wheel_halfwidth_rad_s": 80,
+    "height_command_range_m": [
+      0.2,
+      0.4
+    ],
+    "center_formula": {
+      "version": "flat_two_link_geometry_v1",
+      "hip_above_root_m": 2.4e-05,
+      "wheel_radius_m": 0.06,
+      "equivalent_upper_m": 0.21,
+      "equivalent_lower_m": 0.25,
+      "hip_zero_deg": 47.1033888,
+      "active_zero_deg": 47.1080837,
+      "clearance_m": 0.0
+    },
+    "support_offset_table": {
+      "height_m": [
+        0.2,
+        0.22,
+        0.24,
+        0.26,
+        0.28,
+        0.3,
+        0.32,
+        0.34,
+        0.36,
+        0.38,
+        0.4
+      ],
+      "offset_rad": [
+        [
+          -0.020571343873936665,
+          -0.05702757119884094
+        ],
+        [
+          -0.11081284820703796,
+          -0.1555440107178515
+        ],
+        [
+          -0.3491564187176722,
+          -0.37790762516905463
+        ],
+        [
+          -0.348948829817821,
+          -0.37771180030381957
+        ],
+        [
+          -0.34882198437598766,
+          -0.37759639082806856
+        ],
+        [
+          -0.3487552522000352,
+          -0.37754057053821566
+        ],
+        [
+          -0.3435389986364944,
+          -0.3728135666205402
+        ],
+        [
+          -0.3310294178646732,
+          -0.36850653305619374
+        ],
+        [
+          -0.37905064299573055,
+          -0.392152213326292
+        ],
+        [
+          -0.3467577911753633,
+          -0.34899861273727373
+        ],
+        [
+          -0.4210038034297835,
+          -0.4434557257496142
+        ]
+      ]
+    },
+    "source_path": "/home/kellen/wheel_leg_training_data/motion_multiteacher050_iterative_20261116/deployment_interface_v1/output_contract.json",
+    "source_sha256": "c1dbfab4720845a3584a621a70aae6dc52b9331dd9cec70a7842fdc277809612"
+  },
+  "input": {
+    "dimensions": 31,
+    "leg_q_and_previous_scale_rad": 1.5,
+    "wheel_previous_scale_rad_s": 100,
+    "real_dq_scale": 0.05,
+    "previous": "actual adopted physical targets; shadow cannot write"
+  },
+  "execution": {
+    "policy_period_ms": 10,
+    "PD_period_ms": 5,
+    "leg_Kp": 40,
+    "leg_Kd": 2,
+    "wheel_Kv": 0.2,
+    "leg_limit_Nm": 40,
+    "wheel_limit_Nm": 4.8,
+    "wheel_raw_limit": 16384,
+    "added_observation_or_transport_delay_ms": 0,
+    "spring_compensation": "original015 exactly once",
+    "controller": "original015 Motion/LQR lifecycle"
+  },
+  "golden_fixture": {
+    "path": "tests/data/motion050_golden.json",
+    "sha256": "d42c34cdfdb45af8e6de413074f37a1178bbbd61e50451eb80905e2b628ec69f",
+    "real_states": 30
+  },
+  "capability": "DEVELOPMENT_CANDIDATE_NOT_INDEPENDENTLY_ACCEPTED",
+  "hardware": "NOT_RUN",
+  "source_checkpoint": {
+    "path": "/home/kellen/wheel_leg_training_data/motion050_teacher_replication_v4/iteration/block_006/supervision/phase_001_fit/student_actor.pt",
+    "sha256": "7fd4d391803638279840ee2fd614c234e45977913eae804419c93844f9173687",
+    "run": "motion050_teacher_replication_v4",
+    "block": 6,
+    "artifact_type": "offline_best_actor"
+  },
+  "previous_actor": {
+    "path": "/home/kellen/wheel_leg_training_data/motion050_firmware_v5b1r8_17aedf9f_20261117/package/actor.pt",
+    "sha256": "61f46e03cd7db95ee434ea14d637e3d071bc8667d2d24d8a027b78c754fba79b"
+  },
+  "development": {
+    "comparison": {
+      "path": "/home/kellen/wheel_leg_training_data/motion050_teacher_replication_v4/iteration/comparisons/block_006_offline_best.json",
+      "sha256": "0e36ff330493cba71e7dc76aa1979e8b589bbdb6b6bdf7421b8bfe8e88e00f03"
+    },
+    "conditions": 111,
+    "development_seed": 6143001,
+    "teacher_qualified": 98,
+    "task_passes_teacher_qualified": 97,
+    "retention_passes_teacher_qualified": 96,
+    "source_gap_conditions": 13,
+    "scored_dual_support_min_fraction": 0.647,
+    "full_episode_dual_support_min_fraction": 0.66392,
+    "independent_final": "NOT_RUN"
+  },
+  "runtime_change_from_parent": {
+    "parent_commit": "f0a793429220177bf1ddf12119914155420c6c4f",
+    "files": [
+      "X-CUBE-AI/App/tjb_network_data_params.c"
+    ],
+    "decoder_control_input_compensation_timing_limits": "unchanged",
+    "model_inference_graph": "unchanged"
+  },
+  "inference_contract_sha256": "ceca00e31d1bee776a10fe51e66f042986356970010baa248be64e20a2e3ebf7"
+}

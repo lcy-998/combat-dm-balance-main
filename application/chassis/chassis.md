@@ -22,3 +22,21 @@
 ### 后续支持平衡底盘
 
 新增一个app balance_chassis
+### Motion050 / Stair 上台阶切换
+
+- 起身后的 LQR 过渡保留；Motion 首次接管后，腿摆角不再触发回退 LQR。RL 执行或反馈失效时停止电机并冻结 capture，保留故障码，收到新鲜 zero_force 指令后解除停机锁定。
+
+模型来自 `wheel_leg_mcu_3actors/models`：Motion 为 `motion050_d23d1814.onnx`（SHA256 `100f6d7a5af04970b1e9ba566ed0a7c610429aa6794caed1dbe10a6a615505b7`），Stair 为 `stair.onnx`（SHA256 `b9b2e2789c626ebc3b122dee3ae942509a8fdeb0cd3044b343d887019955fe77`）。Motion 使用 `tjb_network`；Stair 的 MLP 由 ST Edge AI 生成到 `X-CUBE-AI/App/stair_network*`，`rl_shadow.c` 对 Tanh 均值调用一次三次物理解码。新模型的图内解码常量与现有解码一致；模型包中的 Stair 清单及 golden 数据对应旧模型。
+
+- 台阶检测自动启用，无需 `changeL` 开关。`changeL` 仍用于原有腿长控制。
+- 起身先执行原有 step_0、step_1 摆腿准备，再由 Recover 模型接管。Recover 已实际接管且反馈有效时，双腿摆角绝对值均小于 0.5 rad 连续保持 100 ms 后请求切换 Motion；新 Motion 指令采用前继续执行 Recover。急停重置整个流程。
+- `CHASSIS_NO_FOLLOW` 用于请求 Jump：每次有效进入且 Stair、Jump 均为空闲时请求一次，保持该模式不会重复触发；离开模式或链路失效会取消尚未启动的请求，已启动的 Jump 继续按原状态机执行。准备期间目标高度为 0.34 m，启动条件连续满足 40 ms 后进入 Jump；不限制前进指令范围或轮速目标值，控制快照仍须通过有效性校验。Jump 执行及回切期间模型输入的转向指令固定为 0。
+- Jump 首帧超过 24 ms 未采用时，取消 Jump 并请求切回 Motion，保留 RL 控制状态；如果控制执行失败或 Motion 指令超时，仍按控制故障逻辑停止。
+- `CHASSIS_FOLLOW_GIMBAL_YAW` 暂时使用上板下发的 `wz`，灵敏度乘以 0.5，按 `wz × 0.5 / 660 × 8` 换算为角速度指令；从自旋模式退出时仍先执行原有减速过程。`CHASSIS_NO_FOLLOW` 也使用同样的上板 `wz` 换算。
+- Motion、Jump 和 Stair 不再根据电机反馈或 IMU 更新的时间戳判断数据是否过期；仍要求六个电机至少收到过反馈、IMU 至少更新过一次，并保留控制快照与推理输出的时效检查。
+- 检测还要求驾驶模式、Motion 已实际接管、非跳跃、反馈有效、已采用高度 0.40±0.04 m、前进指令严格大于 0.80 m/s、偏航指令绝对值不超过 1.0 rad/s。撞阶使用轮速、减速和姿态幅值，不要求地面基准，详细门限以 `rl_stair.c` 为准。
+- Stair 实际接管后，每轮估算承重至少 2 N、总承重至少车重的 50%，机体高度至少 0.20 m 且腿摆角在 Motion 接收范围内，最近 160 ms 内累计合格至少 120 ms，才请求回切。采用 Motion 包前每拍复查；这些条件不能独立证明车轮已经到达台面。
+- 交接通过 epoch 和实际采用状态仲裁，前三个有效包按 1/3、2/3、1 混合。Stair 期间及首个返回 Motion 的观测使用零前进、零转向和 0.25 m 高度；之后恢复驾驶速度、转向和保留的高度请求。
+- Stair 期间链路、反馈或姿态异常、推理失败或超时会停机，需新鲜的零力矩指令确认。轮载是基于电机反馈的估计，板端需标定。
+
+整板链接使用 FLASH 878284 B、DTCM 109120 B、RAM_D1 25600 B。为容纳两套网络，链接脚本将 FreeRTOS heap_4 的堆数组放在 RAM_D1；控制数据和网络激活缓冲仍在 DTCM。模型包提供主机数值和交接证据，板端推理时间和实机闭环尚未验证。旧版 Stair Actor 主机测试和旧模型 golden 数据需要更新才能用于回归。

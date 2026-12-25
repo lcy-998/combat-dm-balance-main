@@ -169,6 +169,23 @@ SECTIONS
   } >DTCMRAM AT> FLASH
 
 
+  /* FreeRTOS heap_4 initializes its own heap metadata; its byte array does
+     not require startup zeroing. Keep DTCM available for control and AI. */
+  .freertos_heap (NOLOAD) :
+  {
+    . = ALIGN(8);
+    *(.bss.ucHeap)
+    . = ALIGN(8);
+  } >RAM_D1
+
+  /* Initialized explicitly by RLCaptureArm; cache is cleaned for J-Link. */
+  .capture_status (NOLOAD) :
+  {
+    . = ALIGN(32);
+    *(.capture_status)
+    . = ALIGN(32);
+  } >RAM_D1
+
   /* Uninitialized data section */
   . = ALIGN(4);
   .bss :

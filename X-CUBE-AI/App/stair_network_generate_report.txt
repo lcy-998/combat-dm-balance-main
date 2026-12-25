@@ -1,0 +1,225 @@
+ST Edge AI Core v2.0.0-20049
+Created date          : 2026-12-10 20:01:27
+Parameters            : generate --target stm32h7 --name stair_network -m D:\Combat\combat-dm-balance-main\build\stair_new_mean.onnx --compression none --verbosity 1 -O time --workspace D:\Combat\combat-dm-balance-main\build\stair_new_workspace --output D:\Combat\combat-dm-balance-main\build\stair_new_output
+
+Exec/report summary (generate)
+------------------------------------------------------------------------------------
+model file         :   D:\Combat\combat-dm-balance-main\build\stair_new_mean.onnx   
+type               :   onnx                                                         
+c_name             :   stair_network                                                
+compression        :   none                                                         
+options            :   allocate-inputs, allocate-outputs                            
+optimization       :   time                                                         
+target/series      :   stm32h7                                                      
+workspace dir      :   D:\Combat\combat-dm-balance-main\build\stair_new_workspace   
+output dir         :   D:\Combat\combat-dm-balance-main\build\stair_new_output      
+model_fmt          :   float                                                        
+model_name         :   stair_new_mean                                               
+model_hash         :   0x77de23eb19625d018f3c54756efdbcb8                           
+params #           :   11,558 items (45.15 KiB)                                     
+------------------------------------------------------------------------------------
+input 1/1          :   'observation', f32(1x31), 124 Bytes, activations             
+output 1/1         :   'v10', f32(1x6), 24 Bytes, activations                       
+macc               :   13,730                                                       
+weights (ro)       :   46,232 B (45.15 KiB) (1 segment)                             
+activations (rw)   :   640 B (640 B) (1 segment) *                                  
+ram (total)        :   640 B (640 B) = 640 + 0 + 0                                  
+------------------------------------------------------------------------------------
+(*) 'input'/'output' buffers can be used from the activations buffer
+
+Model name - stair_new_mean
+------ -------------------------- ------------- -------------- ------- -------------- --- --------------- ----------------- --------------------- 
+m_id   layer (type,original)      oshape        param/size        macc   connected to   | c_size          c_macc            c_type                
+------ -------------------------- ------------- -------------- ------- -------------- --- --------------- ----------------- --------------------- 
+1      v0 (Placeholder, Gemm)     [b:96,c:31]   2,976/11,904                            | +384(+3.2%)     +3,072(+100.0%)   Dense_[0]             
+       v1 (Placeholder, Gemm)     [b:96]        96/384                                  | -384(-100.0%)                     
+------ -------------------------- ------------- -------------- ------- -------------- --- --------------- ----------------- --------------------- 
+3      v2 (Placeholder, Gemm)     [b:64,c:96]   6,144/24,576                            | +256(+1.0%)     +6,208(+100.0%)   Dense_[2]             
+       v3 (Placeholder, Gemm)     [b:64]        64/256                                  | -256(-100.0%)                     
+------ -------------------------- ------------- -------------- ------- -------------- --- --------------- ----------------- --------------------- 
+5      v4 (Placeholder, Gemm)     [b:32,c:64]   2,048/8,192                             | +128(+1.6%)     +2,080(+100.0%)   Dense_[4]             
+       v5 (Placeholder, Gemm)     [b:32]        32/128                                  | -128(-100.0%)                     
+------ -------------------------- ------------- -------------- ------- -------------- --- --------------- ----------------- --------------------- 
+7      v6 (Placeholder, Gemm)     [b:6,c:32]    192/768                                 | +24(+3.1%)      +198(+100.0%)     Dense_[6]             
+       v7 (Placeholder, Gemm)     [b:6]         6/24                                    | -24(-100.0%)                      
+------ -------------------------- ------------- -------------- ------- -------------- --- --------------- ----------------- --------------------- 
+0      observation (Input, )      [b:1,c:31]                                            |                                   
+------ -------------------------- ------------- -------------- ------- -------------- --- --------------- ----------------- --------------------- 
+1      v8 (Gemm, Gemm)            [b:1,c:96]                     3,072    observation   |                 -3,072(-100.0%)   
+                                                                                   v0   | 
+                                                                                   v1   | 
+------ -------------------------- ------------- -------------- ------- -------------- --- --------------- ----------------- --------------------- 
+2      va (Nonlinearity, Elu)     [b:1,c:96]                     1,152             v8   |                 -96(-8.3%)        Nonlinearity_[1]      
+------ -------------------------- ------------- -------------- ------- -------------- --- --------------- ----------------- --------------------- 
+3      vb (Gemm, Gemm)            [b:1,c:64]                     6,208             va   |                 -6,208(-100.0%)   
+                                                                                   v2   | 
+                                                                                   v3   | 
+------ -------------------------- ------------- -------------- ------- -------------- --- --------------- ----------------- --------------------- 
+4      vc (Nonlinearity, Elu)     [b:1,c:64]                       768             vb   |                 -64(-8.3%)        Nonlinearity_[3]      
+------ -------------------------- ------------- -------------- ------- -------------- --- --------------- ----------------- --------------------- 
+5      vd (Gemm, Gemm)            [b:1,c:32]                     2,080             vc   |                 -2,080(-100.0%)   
+                                                                                   v4   | 
+                                                                                   v5   | 
+------ -------------------------- ------------- -------------- ------- -------------- --- --------------- ----------------- --------------------- 
+6      ve (Nonlinearity, Elu)     [b:1,c:32]                       384             vd   |                 -32(-8.3%)        Nonlinearity_[5]      
+------ -------------------------- ------------- -------------- ------- -------------- --- --------------- ----------------- --------------------- 
+7      vf (Gemm, Gemm)            [b:1,c:6]                        198             ve   |                 -198(-100.0%)     
+                                                                                   v6   | 
+                                                                                   v7   | 
+------ -------------------------- ------------- -------------- ------- -------------- --- --------------- ----------------- --------------------- 
+8      v10 (Nonlinearity, Tanh)   [b:1,c:6]                         60             vf   |                                   Nonlinearity_[o][7]   
+------ -------------------------- ------------- -------------- ------- -------------- --- --------------- ----------------- --------------------- 
+model/c-model: macc=13,922/13,730 -192(-1.4%) weights=46,232/46,232  activations=--/640 io=--/0
+
+
+
+Generated C-graph summary
+------------------------------------------------------------------------------------------------------------------------
+model name            : stair_new_mean
+c-name                : stair_network
+c-node #              : 8
+c-array #             : 17
+activations size      : 640 (1 segment)
+weights size          : 46232 (1 segment)
+macc                  : 13730
+inputs                : ['observation_output']
+outputs               : ['v10_output']
+
+C-Arrays (17)
+------ -------------------- ------------ ------------------------- ------------- --------- 
+c_id   name (*_array)       item/size    domain/mem-pool           c-type        comment   
+------ -------------------- ------------ ------------------------- ------------- --------- 
+0      observation_output   31/124       activations/**default**   float         /input    
+1      v10_output           6/24         activations/**default**   float         /output   
+2      v8_bias              96/384       weights/weights           const float             
+3      v8_output            96/384       activations/**default**   float                   
+4      v8_weights           2976/11904   weights/weights           const float             
+5      va_output            96/384       activations/**default**   float                   
+6      vb_bias              64/256       weights/weights           const float             
+7      vb_output            64/256       activations/**default**   float                   
+8      vb_weights           6144/24576   weights/weights           const float             
+9      vc_output            64/256       activations/**default**   float                   
+10     vd_bias              32/128       weights/weights           const float             
+11     vd_output            32/128       activations/**default**   float                   
+12     vd_weights           2048/8192    weights/weights           const float             
+13     ve_output            32/128       activations/**default**   float                   
+14     vf_bias              6/24         weights/weights           const float             
+15     vf_output            6/24         activations/**default**   float                   
+16     vf_weights           192/768      weights/weights           const float             
+------ -------------------- ------------ ------------------------- ------------- --------- 
+
+C-Layers (8)
+------ ---------------- ---- --------------- ------ ------- ----------------------- ------------------ 
+c_id   name (*_layer)   id   layer_type      macc   rom     tensors                 shape (array id)   
+------ ---------------- ---- --------------- ------ ------- ----------------------- ------------------ 
+0      v8               1    Dense           3072   12288   I: observation_output   f32(1x31) (0)      
+                                                            W: v8_weights           f32(96x31) (4)     
+                                                            W: v8_bias              f32(96) (2)        
+                                                            O: v8_output            f32(1x96) (3)      
+------ ---------------- ---- --------------- ------ ------- ----------------------- ------------------ 
+1      va               2    Nonlinearity    1056   0       I: v8_output            f32(1x96) (3)      
+                                                            O: va_output            f32(1x96) (5)      
+------ ---------------- ---- --------------- ------ ------- ----------------------- ------------------ 
+2      vb               3    Dense           6208   24832   I: va_output            f32(1x96) (5)      
+                                                            W: vb_weights           f32(64x96) (8)     
+                                                            W: vb_bias              f32(64) (6)        
+                                                            O: vb_output            f32(1x64) (7)      
+------ ---------------- ---- --------------- ------ ------- ----------------------- ------------------ 
+3      vc               4    Nonlinearity    704    0       I: vb_output            f32(1x64) (7)      
+                                                            O: vc_output            f32(1x64) (9)      
+------ ---------------- ---- --------------- ------ ------- ----------------------- ------------------ 
+4      vd               5    Dense           2080   8320    I: vc_output            f32(1x64) (9)      
+                                                            W: vd_weights           f32(32x64) (12)    
+                                                            W: vd_bias              f32(32) (10)       
+                                                            O: vd_output            f32(1x32) (11)     
+------ ---------------- ---- --------------- ------ ------- ----------------------- ------------------ 
+5      ve               6    Nonlinearity    352    0       I: vd_output            f32(1x32) (11)     
+                                                            O: ve_output            f32(1x32) (13)     
+------ ---------------- ---- --------------- ------ ------- ----------------------- ------------------ 
+6      vf               7    Dense           198    792     I: ve_output            f32(1x32) (13)     
+                                                            W: vf_weights           f32(6x32) (16)     
+                                                            W: vf_bias              f32(6) (14)        
+                                                            O: vf_output            f32(1x6) (15)      
+------ ---------------- ---- --------------- ------ ------- ----------------------- ------------------ 
+7      v10              8    Nonlinearity    60     0       I: vf_output            f32(1x6) (15)      
+                                                            O: v10_output           f32(1x6) (1)       
+------ ---------------- ---- --------------- ------ ------- ----------------------- ------------------ 
+
+
+
+Number of operations per c-layer
+------- ------ -------------------- -------- -------------- 
+c_id    m_id   name (type)               #op           type 
+------- ------ -------------------- -------- -------------- 
+0       1      v8 (Dense)              3,072   smul_f32_f32 
+1       2      va (Nonlinearity)       1,056     op_f32_f32 
+2       3      vb (Dense)              6,208   smul_f32_f32 
+3       4      vc (Nonlinearity)         704     op_f32_f32 
+4       5      vd (Dense)              2,080   smul_f32_f32 
+5       6      ve (Nonlinearity)         352     op_f32_f32 
+6       7      vf (Dense)                198   smul_f32_f32 
+7       8      v10 (Nonlinearity)         60     op_f32_f32 
+------- ------ -------------------- -------- -------------- 
+total                                 13,730 
+
+Number of operation types
+---------------- -------- ----------- 
+operation type          #           % 
+---------------- -------- ----------- 
+smul_f32_f32       11,558       84.2% 
+op_f32_f32          2,172       15.8% 
+
+Complexity report (model)
+------ ------ ------------------------- ------------------------- ------ 
+m_id   name   c_macc                    c_rom                     c_id   
+------ ------ ------------------------- ------------------------- ------ 
+1      v0     ||||||||          22.4%   ||||||||          26.6%   [0]    
+3      v2     ||||||||||||||||  45.2%   ||||||||||||||||  53.7%   [2]    
+5      v4     ||||||            15.1%   ||||||            18.0%   [4]    
+7      v6     |                  1.4%   |                  1.7%   [6]    
+2      va     |||                7.7%   |                  0.0%   [1]    
+4      vc     ||                 5.1%   |                  0.0%   [3]    
+6      ve     |                  2.6%   |                  0.0%   [5]    
+8      v10    |                  0.4%   |                  0.0%   [7]    
+------ ------ ------------------------- ------------------------- ------ 
+macc=13,730 weights=46,232 act=640 ram_io=0
+ 
+ Requested memory size by section - "stm32h7" target
+ ---------------------- ------- -------- ------- ----- 
+ module                    text   rodata    data   bss 
+ ---------------------- ------- -------- ------- ----- 
+ stair_network.o            616      124   2,232   160 
+ stair_network_data.o        48       16      88     0 
+ lib (toolchain)*         1,208      340       0     0 
+ ---------------------- ------- -------- ------- ----- 
+ RT total**               1,872      480   2,320   160 
+ ---------------------- ------- -------- ------- ----- 
+ weights                      0   46,232       0     0 
+ activations                  0        0       0   640 
+ io                           0        0       0     0 
+ ---------------------- ------- -------- ------- ----- 
+ TOTAL                    1,872   46,712   2,320   800 
+ ---------------------- ------- -------- ------- ----- 
+ *  toolchain objects (libm/libgcc*)
+ ** RT AI runtime objects (kernels+infrastructure)
+  
+  Summary - "stm32h7" target
+  --------------------------------------------------
+               FLASH (ro)     %*   RAM (rw)       % 
+  --------------------------------------------------
+  RT total          4,672   9.2%      2,480   79.5% 
+  --------------------------------------------------
+  TOTAL            50,904             3,120         
+  --------------------------------------------------
+  *  rt/total
+
+
+Generated files (7)
+------------------------------------------------------------------------------------- 
+D:\Combat\combat-dm-balance-main\build\stair_new_output\stair_network_data_params.h   
+D:\Combat\combat-dm-balance-main\build\stair_new_output\stair_network_data_params.c   
+D:\Combat\combat-dm-balance-main\build\stair_new_output\stair_network_data.h          
+D:\Combat\combat-dm-balance-main\build\stair_new_output\stair_network_data.c          
+D:\Combat\combat-dm-balance-main\build\stair_new_output\stair_network_config.h        
+D:\Combat\combat-dm-balance-main\build\stair_new_output\stair_network.h               
+D:\Combat\combat-dm-balance-main\build\stair_new_output\stair_network.c               

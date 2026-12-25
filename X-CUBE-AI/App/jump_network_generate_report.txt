@@ -1,0 +1,225 @@
+ST Edge AI Core v2.0.0-20049
+Created date          : 2026-12-10 21:48:44
+Parameters            : generate --target stm32h7 --name jump_network -m D:\Combat\tjb_network\Jump_A96_27D_H723\model\actor.onnx --compression none --verbosity 1 -O time --workspace D:\Combat\combat-dm-balance-main\build\jump_workspace --output D:\Combat\combat-dm-balance-main\build\jump_output
+
+Exec/report summary (generate)
+----------------------------------------------------------------------------------
+model file         :   D:\Combat\tjb_network\Jump_A96_27D_H723\model\actor.onnx   
+type               :   onnx                                                       
+c_name             :   jump_network                                               
+compression        :   none                                                       
+options            :   allocate-inputs, allocate-outputs                          
+optimization       :   time                                                       
+target/series      :   stm32h7                                                    
+workspace dir      :   D:\Combat\combat-dm-balance-main\build\jump_workspace      
+output dir         :   D:\Combat\combat-dm-balance-main\build\jump_output         
+model_fmt          :   float                                                      
+model_name         :   actor                                                      
+model_hash         :   0x187c31a08e8b814be6cdd9fb9e5972e1                         
+params #           :   12,310 items (48.09 KiB)                                   
+----------------------------------------------------------------------------------
+input 1/1          :   'observation', f32(1x27), 108 Bytes, activations           
+output 1/1         :   'mean_action', f32(1x6), 24 Bytes, activations             
+macc               :   14,658                                                     
+weights (ro)       :   49,240 B (48.09 KiB) (1 segment)                           
+activations (rw)   :   640 B (640 B) (1 segment) *                                
+ram (total)        :   640 B (640 B) = 640 + 0 + 0                                
+----------------------------------------------------------------------------------
+(*) 'input'/'output' buffers can be used from the activations buffer
+
+Model name - actor
+------ --------------------------------------------------- ------------- -------------- ------- -------------------------------- --- --------------- ----------------- --------------------- 
+m_id   layer (type,original)                               oshape        param/size        macc                     connected to   | c_size          c_macc            c_type                
+------ --------------------------------------------------- ------------- -------------- ------- -------------------------------- --- --------------- ----------------- --------------------- 
+1      actor_mlp_0_weight (Placeholder, Gemm)              [b:96,c:27]   2,592/10,368                                              | +384(+3.7%)     +2,688(+100.0%)   Dense_[0]             
+       actor_mlp_0_bias (Placeholder, Gemm)                [b:96]        96/384                                                    | -384(-100.0%)                     
+------ --------------------------------------------------- ------------- -------------- ------- -------------------------------- --- --------------- ----------------- --------------------- 
+3      actor_mlp_2_weight (Placeholder, Gemm)              [b:64,c:96]   6,144/24,576                                              | +256(+1.0%)     +6,208(+100.0%)   Dense_[2]             
+       actor_mlp_2_bias (Placeholder, Gemm)                [b:64]        64/256                                                    | -256(-100.0%)                     
+------ --------------------------------------------------- ------------- -------------- ------- -------------------------------- --- --------------- ----------------- --------------------- 
+5      actor_mlp_4_weight (Placeholder, Gemm)              [b:48,c:64]   3,072/12,288                                              | +192(+1.6%)     +3,120(+100.0%)   Dense_[4]             
+       actor_mlp_4_bias (Placeholder, Gemm)                [b:48]        48/192                                                    | -192(-100.0%)                     
+------ --------------------------------------------------- ------------- -------------- ------- -------------------------------- --- --------------- ----------------- --------------------- 
+7      actor_mlp_6_weight (Placeholder, Gemm)              [b:6,c:48]    288/1,152                                                 | +24(+2.1%)      +294(+100.0%)     Dense_[6]             
+       actor_mlp_6_bias (Placeholder, Gemm)                [b:6]         6/24                                                      | -24(-100.0%)                      
+------ --------------------------------------------------- ------------- -------------- ------- -------------------------------- --- --------------- ----------------- --------------------- 
+0      observation (Input, )                               [b:1,c:27]                                                              |                                   
+------ --------------------------------------------------- ------------- -------------- ------- -------------------------------- --- --------------- ----------------- --------------------- 
+1      _actor_mlp_mlp_0_Gemm_output_0 (Gemm, Gemm)         [b:1,c:96]                     2,688                      observation   |                 -2,688(-100.0%)   
+                                                                                                              actor_mlp_0_weight   | 
+                                                                                                                actor_mlp_0_bias   | 
+------ --------------------------------------------------- ------------- -------------- ------- -------------------------------- --- --------------- ----------------- --------------------- 
+2      _actor_mlp_mlp_1_Elu_output_0 (Nonlinearity, Elu)   [b:1,c:96]                     1,152   _actor_mlp_mlp_0_Gemm_output_0   |                 -96(-8.3%)        Nonlinearity_[1]      
+------ --------------------------------------------------- ------------- -------------- ------- -------------------------------- --- --------------- ----------------- --------------------- 
+3      _actor_mlp_mlp_2_Gemm_output_0 (Gemm, Gemm)         [b:1,c:64]                     6,208    _actor_mlp_mlp_1_Elu_output_0   |                 -6,208(-100.0%)   
+                                                                                                              actor_mlp_2_weight   | 
+                                                                                                                actor_mlp_2_bias   | 
+------ --------------------------------------------------- ------------- -------------- ------- -------------------------------- --- --------------- ----------------- --------------------- 
+4      _actor_mlp_mlp_3_Elu_output_0 (Nonlinearity, Elu)   [b:1,c:64]                       768   _actor_mlp_mlp_2_Gemm_output_0   |                 -64(-8.3%)        Nonlinearity_[3]      
+------ --------------------------------------------------- ------------- -------------- ------- -------------------------------- --- --------------- ----------------- --------------------- 
+5      _actor_mlp_mlp_4_Gemm_output_0 (Gemm, Gemm)         [b:1,c:48]                     3,120    _actor_mlp_mlp_3_Elu_output_0   |                 -3,120(-100.0%)   
+                                                                                                              actor_mlp_4_weight   | 
+                                                                                                                actor_mlp_4_bias   | 
+------ --------------------------------------------------- ------------- -------------- ------- -------------------------------- --- --------------- ----------------- --------------------- 
+6      _actor_mlp_mlp_5_Elu_output_0 (Nonlinearity, Elu)   [b:1,c:48]                       576   _actor_mlp_mlp_4_Gemm_output_0   |                 -48(-8.3%)        Nonlinearity_[5]      
+------ --------------------------------------------------- ------------- -------------- ------- -------------------------------- --- --------------- ----------------- --------------------- 
+7      _actor_mlp_mlp_6_Gemm_output_0 (Gemm, Gemm)         [b:1,c:6]                        294    _actor_mlp_mlp_5_Elu_output_0   |                 -294(-100.0%)     
+                                                                                                              actor_mlp_6_weight   | 
+                                                                                                                actor_mlp_6_bias   | 
+------ --------------------------------------------------- ------------- -------------- ------- -------------------------------- --- --------------- ----------------- --------------------- 
+8      mean_action (Nonlinearity, Tanh)                    [b:1,c:6]                         60   _actor_mlp_mlp_6_Gemm_output_0   |                                   Nonlinearity_[o][7]   
+------ --------------------------------------------------- ------------- -------------- ------- -------------------------------- --- --------------- ----------------- --------------------- 
+model/c-model: macc=14,866/14,658 -208(-1.4%) weights=49,240/49,240  activations=--/640 io=--/0
+
+
+
+Generated C-graph summary
+------------------------------------------------------------------------------------------------------------------------
+model name            : actor
+c-name                : jump_network
+c-node #              : 8
+c-array #             : 17
+activations size      : 640 (1 segment)
+weights size          : 49240 (1 segment)
+macc                  : 14658
+inputs                : ['observation_output']
+outputs               : ['mean_action_output']
+
+C-Arrays (17)
+------ ---------------------------------------- ------------ ------------------------- ------------- --------- 
+c_id   name (*_array)                           item/size    domain/mem-pool           c-type        comment   
+------ ---------------------------------------- ------------ ------------------------- ------------- --------- 
+0      _actor_mlp_mlp_0_Gemm_output_0_bias      96/384       weights/weights           const float             
+1      _actor_mlp_mlp_0_Gemm_output_0_output    96/384       activations/**default**   float                   
+2      _actor_mlp_mlp_0_Gemm_output_0_weights   2592/10368   weights/weights           const float             
+3      _actor_mlp_mlp_1_Elu_output_0_output     96/384       activations/**default**   float                   
+4      _actor_mlp_mlp_2_Gemm_output_0_bias      64/256       weights/weights           const float             
+5      _actor_mlp_mlp_2_Gemm_output_0_output    64/256       activations/**default**   float                   
+6      _actor_mlp_mlp_2_Gemm_output_0_weights   6144/24576   weights/weights           const float             
+7      _actor_mlp_mlp_3_Elu_output_0_output     64/256       activations/**default**   float                   
+8      _actor_mlp_mlp_4_Gemm_output_0_bias      48/192       weights/weights           const float             
+9      _actor_mlp_mlp_4_Gemm_output_0_output    48/192       activations/**default**   float                   
+10     _actor_mlp_mlp_4_Gemm_output_0_weights   3072/12288   weights/weights           const float             
+11     _actor_mlp_mlp_5_Elu_output_0_output     48/192       activations/**default**   float                   
+12     _actor_mlp_mlp_6_Gemm_output_0_bias      6/24         weights/weights           const float             
+13     _actor_mlp_mlp_6_Gemm_output_0_output    6/24         activations/**default**   float                   
+14     _actor_mlp_mlp_6_Gemm_output_0_weights   288/1152     weights/weights           const float             
+15     mean_action_output                       6/24         activations/**default**   float         /output   
+16     observation_output                       27/108       activations/**default**   float         /input    
+------ ---------------------------------------- ------------ ------------------------- ------------- --------- 
+
+C-Layers (8)
+------ -------------------------------- ---- --------------- ------ ------- ------------------------------------------- ------------------ 
+c_id   name (*_layer)                   id   layer_type      macc   rom     tensors                                     shape (array id)   
+------ -------------------------------- ---- --------------- ------ ------- ------------------------------------------- ------------------ 
+0      _actor_mlp_mlp_0_Gemm_output_0   1    Dense           2688   10752   I: observation_output                       f32(1x27) (16)     
+                                                                            W: _actor_mlp_mlp_0_Gemm_output_0_weights   f32(96x27) (2)     
+                                                                            W: _actor_mlp_mlp_0_Gemm_output_0_bias      f32(96) (0)        
+                                                                            O: _actor_mlp_mlp_0_Gemm_output_0_output    f32(1x96) (1)      
+------ -------------------------------- ---- --------------- ------ ------- ------------------------------------------- ------------------ 
+1      _actor_mlp_mlp_1_Elu_output_0    2    Nonlinearity    1056   0       I: _actor_mlp_mlp_0_Gemm_output_0_output    f32(1x96) (1)      
+                                                                            O: _actor_mlp_mlp_1_Elu_output_0_output     f32(1x96) (3)      
+------ -------------------------------- ---- --------------- ------ ------- ------------------------------------------- ------------------ 
+2      _actor_mlp_mlp_2_Gemm_output_0   3    Dense           6208   24832   I: _actor_mlp_mlp_1_Elu_output_0_output     f32(1x96) (3)      
+                                                                            W: _actor_mlp_mlp_2_Gemm_output_0_weights   f32(64x96) (6)     
+                                                                            W: _actor_mlp_mlp_2_Gemm_output_0_bias      f32(64) (4)        
+                                                                            O: _actor_mlp_mlp_2_Gemm_output_0_output    f32(1x64) (5)      
+------ -------------------------------- ---- --------------- ------ ------- ------------------------------------------- ------------------ 
+3      _actor_mlp_mlp_3_Elu_output_0    4    Nonlinearity    704    0       I: _actor_mlp_mlp_2_Gemm_output_0_output    f32(1x64) (5)      
+                                                                            O: _actor_mlp_mlp_3_Elu_output_0_output     f32(1x64) (7)      
+------ -------------------------------- ---- --------------- ------ ------- ------------------------------------------- ------------------ 
+4      _actor_mlp_mlp_4_Gemm_output_0   5    Dense           3120   12480   I: _actor_mlp_mlp_3_Elu_output_0_output     f32(1x64) (7)      
+                                                                            W: _actor_mlp_mlp_4_Gemm_output_0_weights   f32(48x64) (10)    
+                                                                            W: _actor_mlp_mlp_4_Gemm_output_0_bias      f32(48) (8)        
+                                                                            O: _actor_mlp_mlp_4_Gemm_output_0_output    f32(1x48) (9)      
+------ -------------------------------- ---- --------------- ------ ------- ------------------------------------------- ------------------ 
+5      _actor_mlp_mlp_5_Elu_output_0    6    Nonlinearity    528    0       I: _actor_mlp_mlp_4_Gemm_output_0_output    f32(1x48) (9)      
+                                                                            O: _actor_mlp_mlp_5_Elu_output_0_output     f32(1x48) (11)     
+------ -------------------------------- ---- --------------- ------ ------- ------------------------------------------- ------------------ 
+6      _actor_mlp_mlp_6_Gemm_output_0   7    Dense           294    1176    I: _actor_mlp_mlp_5_Elu_output_0_output     f32(1x48) (11)     
+                                                                            W: _actor_mlp_mlp_6_Gemm_output_0_weights   f32(6x48) (14)     
+                                                                            W: _actor_mlp_mlp_6_Gemm_output_0_bias      f32(6) (12)        
+                                                                            O: _actor_mlp_mlp_6_Gemm_output_0_output    f32(1x6) (13)      
+------ -------------------------------- ---- --------------- ------ ------- ------------------------------------------- ------------------ 
+7      mean_action                      8    Nonlinearity    60     0       I: _actor_mlp_mlp_6_Gemm_output_0_output    f32(1x6) (13)      
+                                                                            O: mean_action_output                       f32(1x6) (15)      
+------ -------------------------------- ---- --------------- ------ ------- ------------------------------------------- ------------------ 
+
+
+
+Number of operations per c-layer
+------- ------ ---------------------------------------------- -------- -------------- 
+c_id    m_id   name (type)                                         #op           type 
+------- ------ ---------------------------------------------- -------- -------------- 
+0       1      _actor_mlp_mlp_0_Gemm_output_0 (Dense)            2,688   smul_f32_f32 
+1       2      _actor_mlp_mlp_1_Elu_output_0 (Nonlinearity)      1,056     op_f32_f32 
+2       3      _actor_mlp_mlp_2_Gemm_output_0 (Dense)            6,208   smul_f32_f32 
+3       4      _actor_mlp_mlp_3_Elu_output_0 (Nonlinearity)        704     op_f32_f32 
+4       5      _actor_mlp_mlp_4_Gemm_output_0 (Dense)            3,120   smul_f32_f32 
+5       6      _actor_mlp_mlp_5_Elu_output_0 (Nonlinearity)        528     op_f32_f32 
+6       7      _actor_mlp_mlp_6_Gemm_output_0 (Dense)              294   smul_f32_f32 
+7       8      mean_action (Nonlinearity)                           60     op_f32_f32 
+------- ------ ---------------------------------------------- -------- -------------- 
+total                                                           14,658 
+
+Number of operation types
+---------------- -------- ----------- 
+operation type          #           % 
+---------------- -------- ----------- 
+smul_f32_f32       12,310       84.0% 
+op_f32_f32          2,348       16.0% 
+
+Complexity report (model)
+------ ------------------------------- ------------------------- ------------------------- ------ 
+m_id   name                            c_macc                    c_rom                     c_id   
+------ ------------------------------- ------------------------- ------------------------- ------ 
+1      actor_mlp_0_weight              |||||||           18.3%   |||||||           21.8%   [0]    
+3      actor_mlp_2_weight              ||||||||||||||||  42.4%   ||||||||||||||||  50.4%   [2]    
+5      actor_mlp_4_weight              ||||||||          21.3%   ||||||||          25.3%   [4]    
+7      actor_mlp_6_weight              |                  2.0%   |                  2.4%   [6]    
+2      _actor_mlp_mlp_1_Elu_output_0   |||                7.2%   |                  0.0%   [1]    
+4      _actor_mlp_mlp_3_Elu_output_0   ||                 4.8%   |                  0.0%   [3]    
+6      _actor_mlp_mlp_5_Elu_output_0   ||                 3.6%   |                  0.0%   [5]    
+8      mean_action                     |                  0.4%   |                  0.0%   [7]    
+------ ------------------------------- ------------------------- ------------------------- ------ 
+macc=14,658 weights=49,240 act=640 ram_io=0
+ 
+ Requested memory size by section - "stm32h7" target
+ --------------------- ------- -------- ------- ----- 
+ module                   text   rodata    data   bss 
+ --------------------- ------- -------- ------- ----- 
+ jump_network.o            616      124   2,232   160 
+ jump_network_data.o        48       16      88     0 
+ lib (toolchain)*        1,208      340       0     0 
+ --------------------- ------- -------- ------- ----- 
+ RT total**              1,872      480   2,320   160 
+ --------------------- ------- -------- ------- ----- 
+ weights                     0   49,240       0     0 
+ activations                 0        0       0   640 
+ io                          0        0       0     0 
+ --------------------- ------- -------- ------- ----- 
+ TOTAL                   1,872   49,720   2,320   800 
+ --------------------- ------- -------- ------- ----- 
+ *  toolchain objects (libm/libgcc*)
+ ** RT AI runtime objects (kernels+infrastructure)
+  
+  Summary - "stm32h7" target
+  --------------------------------------------------
+               FLASH (ro)     %*   RAM (rw)       % 
+  --------------------------------------------------
+  RT total          4,672   8.7%      2,480   79.5% 
+  --------------------------------------------------
+  TOTAL            53,912             3,120         
+  --------------------------------------------------
+  *  rt/total
+
+
+Generated files (7)
+------------------------------------------------------------------------------- 
+D:\Combat\combat-dm-balance-main\build\jump_output\jump_network_data_params.h   
+D:\Combat\combat-dm-balance-main\build\jump_output\jump_network_data_params.c   
+D:\Combat\combat-dm-balance-main\build\jump_output\jump_network_data.h          
+D:\Combat\combat-dm-balance-main\build\jump_output\jump_network_data.c          
+D:\Combat\combat-dm-balance-main\build\jump_output\jump_network_config.h        
+D:\Combat\combat-dm-balance-main\build\jump_output\jump_network.h               
+D:\Combat\combat-dm-balance-main\build\jump_output\jump_network.c               

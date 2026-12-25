@@ -10,7 +10,7 @@
 #   2015-07-22 - first version
 # ------------------------------------------------
 
-SHELL = cmd.exe
+SHELL = sh.exe
 
 BALANCE_C_SOURCES := $(wildcard application/balance/*.c)
 BALANCE_CPP_SOURCES := $(filter-out application/balance/chassis_leg.cpp,$(wildcard application/balance/*.cpp))
@@ -149,7 +149,12 @@ modules/alarm/buzzer.c \
 application/chassis/chassis.c \
 application/chassis/rl_motion31.c \
 application/chassis/rl_control.c \
+application/chassis/rl_recover.c \
+application/chassis/rl_capture.c \
 application/chassis/rl_shadow.c \
+application/chassis/rl_stair.c \
+application/chassis/rl_jump.c \
+application/chassis/rl_policy_core.c \
 application/cmd/robot_cmd.c \
 application/robot.c \
 Core/Src/i2c.c \
@@ -161,6 +166,12 @@ X-CUBE-AI/App/app_x-cube-ai.c \
 X-CUBE-AI/App/tjb_network.c \
 X-CUBE-AI/App/tjb_network_data.c \
 X-CUBE-AI/App/tjb_network_data_params.c \
+X-CUBE-AI/App/stair_network.c \
+X-CUBE-AI/App/stair_network_data.c \
+X-CUBE-AI/App/stair_network_data_params.c \
+X-CUBE-AI/App/jump_network.c \
+X-CUBE-AI/App/jump_network_data.c \
+X-CUBE-AI/App/jump_network_data_params.c \
 X-CUBE-AI/App/tjb_recover.c \
 X-CUBE-AI/App/tjb_recover_data.c \
 X-CUBE-AI/App/tjb_recover_data_params.c
@@ -178,7 +189,7 @@ startup_stm32h723xx.s \
 Middlewares/Third_Party/SEGGER/RTT/SEGGER_RTT_ASM_ARMv7M.s
 
 # ASM sources
-ASMM_SOURCES = 
+ASMM_SOURCES =
 
 
 #######################################
@@ -344,8 +355,10 @@ OBJECTS += $(addprefix $(BUILD_DIR)/,$(notdir $(ASMM_SOURCES:.S=.o)))
 vpath %.S $(sort $(dir $(ASMM_SOURCES)))
 
 $(BUILD_DIR_STAMP):
-	if not exist "$(BUILD_DIR)" mkdir "$(BUILD_DIR)"
-	type nul > "$(BUILD_DIR)\\dir.stamp"
+	mkdir -p "$(BUILD_DIR)"
+	touch "$(BUILD_DIR_STAMP)"
+
+# Keep the generated Stair math unchanged; optimize just its dense inference.
 
 $(BUILD_DIR)/%.o: %.c Makefile | $(BUILD_DIR_STAMP)
 	$(CC) -c $(CFLAGS) -Wa,-a,-ad,-alms=$(BUILD_DIR)/$(notdir $(<:.c=.lst)) $< -o $@
@@ -374,7 +387,7 @@ $(BUILD_DIR)/%.bin: $(BUILD_DIR)/%.elf | $(BUILD_DIR_STAMP)
 .PHONY: all clean rebuild
 
 clean:
-	powershell -NoProfile -Command "if (Test-Path '$(BUILD_DIR)') { Remove-Item -LiteralPath '$(BUILD_DIR)' -Recurse -Force }"
+	rm -rf "$(BUILD_DIR)"
 
 rebuild: clean all
   

@@ -50,6 +50,8 @@ void BuzzerTask()
     for (size_t i = 0; i < BUZZER_DEVICE_CNT; ++i)
     {
         buzz = buzzer_list[i];
+        if (buzz == NULL)
+            continue;
         if (buzz->alarm_level > ALARM_LEVEL_LOW)
         {
             continue;
