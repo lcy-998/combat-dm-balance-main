@@ -264,7 +264,7 @@ static PIDInstance F_roll_vmc_pid_instance =
         .IntegralLimit = 2,
         .MaxOut = 20.0};
 static PIDInstance Langle_pid_instance = {
-    .Kp = -30.0f,
+    .Kp = -34.0f,
     .Ki = 0.0f,
     .Kd = 0.0f,
     .DeadBand = 0.0f,
@@ -272,7 +272,7 @@ static PIDInstance Langle_pid_instance = {
     .IntegralLimit = 2,
     .MaxOut = 20.0};
 static PIDInstance Rangle_pid_instance = {
-    .Kp = 30.0f,
+    .Kp = 34.0f,
     .Ki = 0.0f,
     .Kd = 0.0f,
     .DeadBand = 0.0f,
@@ -1172,7 +1172,7 @@ void outputTorque()
                 {
 
                     // 逆运动学解算
-                    Inverse_solution(0.145, 0.7f, &phi1, &phi4);
+                    Inverse_solution(0.125, 0.7f, &phi1, &phi4);
                     Inverse_solution(Lleg->result->L0, Lleg->result->theta0, &Lphi1, &Lphi4);
                     Inverse_solution(Rleg->result->L0, Rleg->result->theta0, &Rphi1, &Rphi4);
                     Setlegkd();
@@ -1184,17 +1184,17 @@ void outputTorque()
                     DMMotorSetTorque(jiont_motorlb, +spring_tor_l * arm_sin_f32(lmangle) + LBtor);
                     DMMotorSetTorque(jiont_motorrf, +spring_tor_r * arm_sin_f32(rmangle) + RFtor);
                     DMMotorSetTorque(jiont_motorrb, -spring_tor_r * arm_sin_f32(rmangle) + RBtor);
-                    if (fabs(Lleg->result->L0 - 0.150) < 0.05f && fabs(Rleg->result->L0 - 0.150) < 0.05f)
+                    if (fabs(Lleg->result->L0 - 0.130) < 0.05f && fabs(Rleg->result->L0 - 0.130) < 0.05f)
                         step_2 = true;
                 }
                 else if (!step_3)
                 {
-                    Inverse_solution(0.145, 1.45f, &phi1, &phi4);
+                    Inverse_solution(0.125, 1.50f, &phi1, &phi4);
                     Inverse_solution(Lleg->result->L0, Lleg->result->theta0, &Lphi1, &Lphi4);
                     Inverse_solution(Rleg->result->L0, Rleg->result->theta0, &Rphi1, &Rphi4);
                     Setlegkd();
-                    lwi = -5000;
-                    rwi = 5000;
+                    lwi = -4500;
+                    rwi = 4500;
                     LFtor = PIDCalculate(&Langle_pid_instance, Lphi1, phi1);
                     LBtor = PIDCalculate(&Langle_pid_instance, Lphi4, phi4);
                     RFtor = PIDCalculate(&Rangle_pid_instance, Rphi1, phi1);
