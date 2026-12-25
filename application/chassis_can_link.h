@@ -39,7 +39,7 @@ static inline void ChassisCanUnpackCtrl(Chassis_Ctrl_Cmd_s *dst, const Chassis_C
     dst->wz = (float)src->wz;
     dst->chassis_mode = (chassis_mode_e)src->chassis_mode;
     dst->changeL = src->changeL;
-    dst->gimbal_error_angle = (float)src->gimbal_error_angle_cdeg * 0.01f;
+    dst->gimbal_error_angle = 0.0f;//(float)src->gimbal_error_angle_cdeg * 0.01f;
 }
 
 static inline void ChassisCanPackUpload(Chassis_Upload_Data_CAN_s *dst, const Chassis_Upload_Data_s *src)

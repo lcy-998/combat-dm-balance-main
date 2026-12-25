@@ -35,7 +35,6 @@
 #include "rl_control.h"
 #include "rl_stair.h"
 #include "rl_capture.h"
-#include "buzzer.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include <math.h>
@@ -70,9 +69,6 @@ static Chassis_Ctrl_Cmd_s chassis_can_cmd;
 #define SPRING_TOR_SWITCH_L0 0.251771474f
 #define ROTATE_WZ_START 220.0f
 #define ROTATE_WZ_TARGET 1100.0f
-#define NO_FOLLOW_SPEED_TOLERANCE_RAD_S 0.3f
-#define NO_FOLLOW_SPEED_CONFIRM_MS 50u
-#define NO_FOLLOW_BEEP_MS 150u
 #define ROTATE_WZ_STEP 0.80f
 #define ROTATE_WZ_DOWN_STEP 1.60f
 #define LEG_LENGTH_SPEED_M_S 0.048f
@@ -81,9 +77,6 @@ static Chassis_Ctrl_Cmd_s chassis_can_cmd;
 #define STANDUP_GIMBAL_RESET_ERR_DEG 8.0f
 #define STANDUP_GIMBAL_RESET_CONFIRM_CNT 20u
 #define STEP2_RETRACT_CONFIRM_CNT 100u
-#define FOLLOW_GIMBAL_DEADBAND_DEG 1.0f
-#define FOLLOW_GIMBAL_KP 8.5f
-#define FOLLOW_GIMBAL_WZ_MAX 320.0f
 #define CHASSIS_WZ_LIMIT 420.0f
 #define LEG_RETRACT_TORQUE_SOFTSTART_RC 0.05f
 #define LEG_RETRACT_TORQUE_RELEASE_RC 0.01f
@@ -130,12 +123,7 @@ float rotate;
 static float rotate_wz_soft = ROTATE_WZ_START;
 static float rotate_wz_exit = 0.0f;
 static uint8_t rotate_wz_softstop_active = 0;
-static const float no_follow_speeds_rad_s[] = {3.0f, 5.0f, 8.0f, 10.0f};
-static uint8_t no_follow_next_speed, no_follow_active, no_follow_reached;
-static uint8_t no_follow_confirming, no_follow_beeping;
-static float no_follow_target_rad_s = 3.0f;
-static uint32_t no_follow_confirm_tick, no_follow_beep_tick;
-static BuzzzerInstance *no_follow_buzzer;
+static uint8_t jump_mode_latched;
 static int done = 0;
 LegState leg_state_l, leg_state_r;
 uint8_t clockcent = 0, jumpingflag = 0, last_mode = 0, switch_flag = 0;
@@ -281,10 +269,6 @@ static PIDInstance Rangle_pid_instance = {
     .MaxOut = 20.0};
 void ChassisInit()
 {
-    Buzzer_config_s no_follow_buzzer_config = {
-        .alarm_level = ALARM_LEVEL_LOW, .octave = OCTAVE_5, .loudness = 0.5f,
-    };
-    no_follow_buzzer = BuzzerRegister(&no_follow_buzzer_config);
     // 四个轮子的参数一样,改tx_id和反转标志位即可
     Motor_Init_Config_s chassis_motor_config = {
         .can_init_config.can_handle = &hfdcan1,
@@ -538,8 +522,7 @@ static int ChassisNormalLQRState(void)
 
 static uint32_t ChassisStairEntryUnmet(int link_fresh)
 {
-    const int driving_mode=chassis_cmd_recv.chassis_mode==CHASSIS_NO_FOLLOW ||
-                           chassis_cmd_recv.chassis_mode==CHASSIS_FOLLOW_GIMBAL_YAW;
+    const int driving_mode=chassis_cmd_recv.chassis_mode==CHASSIS_FOLLOW_GIMBAL_YAW;
     uint32_t unmet=0u;
     if (!link_fresh) unmet|=RL_STAIR_ENTRY_LINK;
     if (!driving_mode) unmet|=RL_STAIR_ENTRY_MODE;
@@ -1021,6 +1004,13 @@ static void ChassisAbortJump(void)
     taskEXIT_CRITICAL();
 }
 
+/* Cancel the initial Jump request while retaining the active Motion controller. */
+static void ChassisCancelJumpTakeover(void)
+{
+    RLJumpReset(&jump_handoff);
+    jump_pending=jump_adopted=jump_ready_samples=0u;
+}
+
 /* Motion has already taken control: an execution failure must not hand the
    motors back to LQR. A fresh operator zero-force command acknowledges it. */
 static void ChassisAbortMotion(const RLControlState *failed)
@@ -1289,7 +1279,11 @@ void outputTorque()
                     ChassisAbortStair(RL_STAIR_POLICY);
                     return;
                 }
-                if (jump_engaged && !use_rl) {
+                if (jump_engaged && !use_rl && !jump_adopted &&
+                    jump_handoff.phase==RL_JUMP_ACTIVE) {
+                    ChassisCancelJumpTakeover();
+                    pending=rl_control_state;
+                } else if (jump_engaged && !use_rl) {
                     ChassisAbortJump();
                     return;
                 }
@@ -1370,19 +1364,15 @@ void ChassisTask()
     if (chassis_cmd_recv.chassis_mode!=CHASSIS_ZERO_FORCE && g_rl_capture.frozen)
         RLCaptureArm();
 
-    chassis_wz_cmd = chassis_cmd_recv.wz;
+    chassis_wz_cmd = chassis_cmd_recv.wz * 0.5f;
 
-    if (chassis_cmd_recv.chassis_mode != CHASSIS_NO_FOLLOW) {
-        no_follow_active = 0u;
-        no_follow_confirming = 0u;
-        no_follow_beeping = 0u;
-        AlarmSetStatus(no_follow_buzzer, ALARM_OFF);
-    } else if (link_fresh && !no_follow_active) {
-        no_follow_target_rad_s = no_follow_speeds_rad_s[no_follow_next_speed];
-        no_follow_next_speed = (no_follow_next_speed + 1u) % 4u;
-        no_follow_active = 1u;
-        no_follow_reached = 0u;
-        no_follow_confirming = 0u;
+    if (!link_fresh || chassis_cmd_recv.chassis_mode != CHASSIS_NO_FOLLOW) {
+        jump_pending = 0u;
+        if (link_fresh) jump_mode_latched = 0u;
+    } else if (!jump_mode_latched) {
+        jump_mode_latched = 1u;
+        if (jump_handoff.phase == RL_JUMP_IDLE && stair_handoff.phase == RL_STAIR_IDLE)
+            jump_pending = 1u;
     }
 
     if (chassis_status && chassis_cmd_recv.chassis_mode != CHASSIS_ZERO_FORCE &&
@@ -1425,8 +1415,8 @@ void ChassisTask()
     }
 
     // 根据控制模式设定旋转速度
-    if ((last_mode == CHASSIS_ROTATE || last_mode == CHASSIS_NO_FOLLOW) &&
-        chassis_cmd_recv.chassis_mode != CHASSIS_ROTATE && chassis_cmd_recv.chassis_mode != CHASSIS_NO_FOLLOW &&
+    if (last_mode == CHASSIS_ROTATE &&
+        chassis_cmd_recv.chassis_mode != CHASSIS_ROTATE &&
         chassis_cmd_recv.chassis_mode != CHASSIS_ZERO_FORCE)
     {
         rotate_wz_softstop_active = 1;
@@ -1452,25 +1442,13 @@ void ChassisTask()
         cent = 0;
         done = 0;
         break;
-    case CHASSIS_FOLLOW_GIMBAL_YAW: // 跟随云台
-    {
-        float follow_wz = 0.0f;
-        if (fabs(chassis_cmd_recv.gimbal_error_angle) > FOLLOW_GIMBAL_DEADBAND_DEG)
-        {
-            follow_wz = chassis_cmd_recv.gimbal_error_angle * FOLLOW_GIMBAL_KP;
-            if (follow_wz > FOLLOW_GIMBAL_WZ_MAX)
-                follow_wz = FOLLOW_GIMBAL_WZ_MAX;
-            if (follow_wz < -FOLLOW_GIMBAL_WZ_MAX)
-                follow_wz = -FOLLOW_GIMBAL_WZ_MAX;
-        }
-        chassis_wz_cmd = follow_wz;
+    case CHASSIS_FOLLOW_GIMBAL_YAW: // Temporarily use the upper board's wz command.
         break;
-    }
-    case CHASSIS_NO_FOLLOW:
+    case CHASSIS_NO_FOLLOW: // Jump request; retain the upper board's motion commands.
+        break;
     case CHASSIS_ROTATE: // 自旋
     {
-        const float target = chassis_cmd_recv.chassis_mode == CHASSIS_NO_FOLLOW ?
-                             no_follow_target_rad_s * 660.0f / 8.0f : ROTATE_WZ_TARGET;
+        const float target = ROTATE_WZ_TARGET;
         rotate_wz_softstop_active = 0;
         if (rotate_wz_soft < target)
         {
@@ -1489,8 +1467,7 @@ void ChassisTask()
     }
 
     // 退出自旋时,将wz渐变至0
-    if (chassis_cmd_recv.chassis_mode != CHASSIS_ROTATE &&
-        chassis_cmd_recv.chassis_mode != CHASSIS_NO_FOLLOW && rotate_wz_softstop_active)
+    if (chassis_cmd_recv.chassis_mode != CHASSIS_ROTATE && rotate_wz_softstop_active)
     {
         rotate_wz_exit -= ROTATE_WZ_DOWN_STEP;
         if (rotate_wz_exit <= 0.0f)
@@ -1515,34 +1492,9 @@ void ChassisTask()
     RLStairSample stair_sample={.link_fresh=link_fresh,.can_enter=approach};
     const int measure_stair=approach || RLStairEngaged(&stair_handoff);
     rl_pd_snapshot=CurrentRLSnapshot(measure_stair ? &stair_sample : NULL);
-    if (no_follow_active && !no_follow_reached) {
-        const uint32_t now = rl_pd_snapshot.tick_ms;
-        const int at_speed = link_fresh && rl_pd_snapshot.imu_update_sequence &&
-            (uint32_t)(now - rl_pd_snapshot.imu_update_tick_ms) <= RL_CONTROL_COMMAND_MAX_AGE_MS &&
-            rotate_wz_soft >= no_follow_target_rad_s * 660.0f / 8.0f &&
-            isfinite(phi_dot) && fabsf(phi_dot - no_follow_target_rad_s) <= NO_FOLLOW_SPEED_TOLERANCE_RAD_S;
-        if (!at_speed) no_follow_confirming = 0u;
-        else if (!no_follow_confirming) {
-            no_follow_confirming = 1u;
-            no_follow_confirm_tick = now;
-        } else if ((uint32_t)(now - no_follow_confirm_tick) >= pdMS_TO_TICKS(NO_FOLLOW_SPEED_CONFIRM_MS)) {
-            no_follow_reached = 1u;
-            no_follow_beeping = 1u;
-            no_follow_beep_tick = now;
-            AlarmSetStatus(no_follow_buzzer, ALARM_ON);
-        }
-    }
-    if (no_follow_beeping &&
-        (uint32_t)(rl_pd_snapshot.tick_ms - no_follow_beep_tick) >= pdMS_TO_TICKS(NO_FOLLOW_BEEP_MS)) {
-        no_follow_beeping = 0u;
-        AlarmSetStatus(no_follow_buzzer, ALARM_OFF);
-    }
     const int jump_ready=jump_pending && link_fresh && RLControlOwner(&rl_control_state)==RL_OWNER_RL &&
         RLControlFeedbackFresh(&rl_pd_snapshot,rl_pd_snapshot.tick_ms) &&
-        RLMotion31ValidateSnapshot(&rl_pd_snapshot.motion)==0 &&
-        fabsf(rl_control_state.adopted_height_m-.34f)<.0001f &&
-        isfinite(v_cmd) && v_cmd>=0.f && v_cmd<=2.f && w_cmd==0.f &&
-        fabsf(rl_control_state.adopted_target[2])<=80.f && fabsf(rl_control_state.adopted_target[5])<=80.f;
+        RLMotion31ValidateSnapshot(&rl_pd_snapshot.motion)==0;
     if (!jump_ready) jump_ready_samples=0u;
     else if (!jump_ready_samples) { jump_ready_samples=1u; jump_ready_tick=rl_pd_snapshot.tick_ms; }
     if (jump_ready_samples && (uint32_t)(rl_pd_snapshot.tick_ms-jump_ready_tick)>=40u) {
@@ -1551,13 +1503,17 @@ void ChassisTask()
         jump_pending=jump_adopted=jump_ready_samples=0u;
     }
     if (RLJumpEngaged(&jump_handoff)) {
-        if (!link_fresh || !RLControlFeedbackFresh(&rl_pd_snapshot,rl_pd_snapshot.tick_ms) ||
-            !isfinite(v_cmd) || v_cmd<0.f || v_cmd>2.f || w_cmd!=0.f ||
-            (!jump_adopted && (uint32_t)(rl_pd_snapshot.tick_ms-jump_request_tick)>RL_CONTROL_COMMAND_MAX_AGE_MS)) {
+        if (!link_fresh || !RLControlFeedbackFresh(&rl_pd_snapshot,rl_pd_snapshot.tick_ms)) {
             ChassisAbortJump();
+        } else if (!jump_adopted && jump_handoff.phase==RL_JUMP_ACTIVE &&
+                   (uint32_t)(rl_pd_snapshot.tick_ms-jump_request_tick)>RL_CONTROL_COMMAND_MAX_AGE_MS) {
+            ChassisCancelJumpTakeover();
         } else if (jump_adopted) RLJumpAdvance(&jump_handoff,rl_pd_snapshot.tick_ms);
-        rl_pd_snapshot.motion.command_height_m=.34f;
-        rl_pd_snapshot.jump_handoff=jump_handoff;
+        if (RLJumpEngaged(&jump_handoff)) {
+            rl_pd_snapshot.motion.command_height_m=.34f;
+            rl_pd_snapshot.motion.command_yaw_rad_s=0.0f;
+            rl_pd_snapshot.jump_handoff=jump_handoff;
+        }
     }
     stair_sample.tick_ms=rl_pd_snapshot.tick_ms;
     stair_sample.imu_sequence=rl_pd_snapshot.imu_update_sequence;
